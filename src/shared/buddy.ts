@@ -74,8 +74,10 @@ export interface PermissionHold {
   subagent: Subagent | null;
 }
 
-/** How the user answered a permission prompt in the overlay. */
-export type PermissionAnswer = "allow" | "deny" | "always-allow";
+/** The ways the user can answer a permission prompt in the overlay, in the order they're offered. */
+export const PERMISSION_ANSWERS = ["allow", "always-allow", "deny"] as const;
+
+export type PermissionAnswer = (typeof PERMISSION_ANSWERS)[number];
 
 export interface Buddy {
   sessionId: string;

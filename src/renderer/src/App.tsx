@@ -1,12 +1,13 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type {
-  Buddy,
-  BuddySnapshot,
-  PermissionAnswer,
-  PermissionHold,
-  SessionState,
-  Step,
-  StepDetails,
+import {
+  PERMISSION_ANSWERS,
+  type Buddy,
+  type BuddySnapshot,
+  type PermissionAnswer,
+  type PermissionHold,
+  type SessionState,
+  type Step,
+  type StepDetails,
 } from "../../shared/buddy";
 
 const STATE_TEXT: Record<SessionState, string> = {
@@ -306,13 +307,14 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
       },
     );
   };
-  const answers: PermissionAnswer[] = hold.canAlwaysAllow ? ["allow", "always-allow", "deny"] : ["allow", "deny"];
+  const answers = PERMISSION_ANSWERS.filter((choice) => choice !== "always-allow" || hold.canAlwaysAllow);
   const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
+  const tool = hold.toolName || "a tool";
 
   return (
-    <section className={`hold hold--${hold.status}`} aria-label={`Permission for ${hold.toolName || "a tool"}`}>
+    <section className={`hold hold--${hold.status}`} aria-label={`Permission for ${tool}`}>
       <p className="hold__ask">
-        {asker} wants to use <strong>{hold.toolName || "a tool"}</strong>
+        {asker} wants to use <strong>{tool}</strong>
       </p>
       {hold.summary && <p className="hold__summary">{hold.summary}</p>}
       <details className="hold__input">

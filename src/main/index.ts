@@ -3,7 +3,7 @@
 // fed by the overlay core over IPC.
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
-import type { PermissionAnswer } from "../shared/buddy";
+import { PERMISSION_ANSWERS, type PermissionAnswer } from "../shared/buddy";
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
 import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
@@ -80,10 +80,8 @@ function createOverlayWindow(core: OverlayCore) {
   return window;
 }
 
-const PERMISSION_ANSWERS: ReadonlySet<unknown> = new Set<PermissionAnswer>(["allow", "deny", "always-allow"]);
-
 function isPermissionAnswer(value: unknown): value is PermissionAnswer {
-  return PERMISSION_ANSWERS.has(value);
+  return (PERMISSION_ANSWERS as readonly unknown[]).includes(value);
 }
 
 /** One line per event, e.g. "12:04:31.207 SessionStart 9ffb66ad source=startup → idle". */

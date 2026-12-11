@@ -20,7 +20,7 @@ import { createStepLog, keptValue, toolSummary, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
 
-export const DEFAULT_PERMISSION_HOLD_MS = 20_000;
+export const DEFAULT_PERMISSION_HOLD_SECONDS = 20;
 
 /** Buddy colours, handed out in turn as Sessions are first seen. */
 export const BUDDY_PALETTE: readonly string[] = [
@@ -170,18 +170,17 @@ function sameJson(a: unknown, b: unknown, depth = 0): boolean {
   return keys.every((key) => Object.hasOwn(bRecord, key) && sameJson(aRecord[key], bRecord[key], depth + 1));
 }
 
-/** Tells Claude why the tool call didn't run when the user denies it in the overlay. */
-const DENIED_MESSAGE = "The user denied this in Agent Monitor.";
+/** The response that gives no decision, so Claude Code carries on as if the overlay weren't there. */
+const NO_DECISION = "";
 
 /** The PermissionRequest hook output for the user's answer. */
 function permissionDecision(answer: PermissionAnswer, suggestions: unknown[]): string {
-  const decision =
-    answer === "deny"
-      ? { behavior: "deny", message: DENIED_MESSAGE }
-      : answer === "always-allow"
-        ? // Claude Code takes its own suggestions back as updatedPermissions unchanged.
-          { behavior: "allow", updatedPermissions: suggestions }
-        : { behavior: "allow" };
+  const decision = {
+    allow: { behavior: "allow" },
+    deny: { behavior: "deny" },
+    // Claude Code takes its own suggestions back as updatedPermissions unchanged.
+    "always-allow": { behavior: "allow", updatedPermissions: suggestions },
+  }[answer];
   return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
 }
 
@@ -196,7 +195,7 @@ function describeEvent(payload: HookPayload, outcome: DebugEntry["outcome"]): De
 
 export function createOverlayCore({
   secret,
-  permissionHoldMs = DEFAULT_PERMISSION_HOLD_MS,
+  permissionHoldMs = DEFAULT_PERMISSION_HOLD_SECONDS * 1000,
   debug,
 }: OverlayCoreOptions): OverlayCore {
   const sessions = new Map<string, SessionRecord>();
@@ -269,17 +268,17 @@ export function createOverlayCore({
       const answered = session.holds.find(
         (h) => h.hold.toolName === payload.tool_name && sameJson(h.toolInput, payload.tool_input),
       );
-      if (answered) endHold(answered, "");
+      if (answered) endHold(answered, NO_DECISION);
     }
     // Deny in VS Code sends no event, so a prompt can only be known to be over once the Session
     // moves on.
     if (event === "UserPromptSubmit" || event === "SessionEnd") {
-      for (const record of session.holds) endHold(record, "");
+      for (const record of session.holds) endHold(record, NO_DECISION);
     }
 
     let hold: HoldRecord | null = null;
-    // Claude Code asks permission for AskUserQuestion right after its PreToolUse, which Holds the
-    // question itself. Holding it again would ask the same question twice.
+    // Claude Code asks permission for AskUserQuestion right after its PreToolUse. The question is
+    // to be Held on that PreToolUse (#6), so Holding it here as well would ask it twice.
     if (event === "PermissionRequest" && payload.tool_name !== "AskUserQuestion") {
       hold = newHold(session, payload, subagent);
       session.holds.push(hold);
@@ -327,14 +326,14 @@ export function createOverlayCore({
    */
   function fallThrough(record: HoldRecord) {
     if (!record.respond) return;
-    stopHolding(record, "");
+    answerRequest(record, NO_DECISION);
     record.hold = Object.freeze({ ...record.hold, status: "fallen-through" });
     refreshBuddy(record.session);
     publish();
   }
 
   /** Answers the hook's request with `body`, if it's still open. */
-  function stopHolding(record: HoldRecord, body: string) {
+  function answerRequest(record: HoldRecord, body: string) {
     if (record.timer) clearTimeout(record.timer);
     record.timer = null;
     const respond = record.respond;
@@ -347,7 +346,7 @@ export function createOverlayCore({
     holdsById.delete(record.hold.id);
     const { session } = record;
     session.holds = session.holds.filter((h) => h !== record);
-    stopHolding(record, body);
+    answerRequest(record, body);
   }
 
   function answerPermission(holdId: number, answer: PermissionAnswer): boolean {
@@ -431,8 +430,8 @@ export function createOverlayCore({
       if (!result.hold) return reply(200);
       const record = result.hold;
       startHolding(record, (body) => reply(200, body));
-      // Claude Code stops the hook when the hook's own timeout runs out or the Session is
-      // interrupted. Nothing can answer the request then, so it has fallen through.
+      // If the hook stops waiting before the Hold ends (its own timeout, the backstop, ran out, say),
+      // the overlay's answer can't reach the Session any more. Only VS Code can answer now.
       res.on("close", () => fallThrough(record));
     });
   });

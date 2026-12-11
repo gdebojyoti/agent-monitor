@@ -681,7 +681,7 @@ describe("overlay core", () => {
 
     it.each([
       ["allow", { behavior: "allow" }],
-      ["deny", { behavior: "deny", message: "The user denied this in Agent Monitor." }],
+      ["deny", { behavior: "deny" }],
       [
         "always-allow",
         {

@@ -1,9 +1,9 @@
 // The overlay's settings, read from the environment. The same AGENT_MONITOR_SECRET
 // must be visible to VS Code, so the hooks can send it (see README).
 
-export const DEFAULT_PORT = 47820;
+import { DEFAULT_PERMISSION_HOLD_SECONDS } from "./core/overlay-core";
 
-export const DEFAULT_PERMISSION_HOLD_SECONDS = 20;
+export const DEFAULT_PORT = 47820;
 
 /** The longest Hold accepted. A longer one is more likely a typo than a wish. */
 const MAX_HOLD_SECONDS = 3600;
