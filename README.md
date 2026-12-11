@@ -28,11 +28,7 @@ Then **quit and restart VS Code** completely (all windows), and open a new termi
 
 The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them. The SessionStart and PermissionRequest hooks read `AGENT_MONITOR_PORT` themselves.
 
-### 3. Optional: change how long permission prompts are Held
-
-The overlay Holds a permission prompt for 20 seconds, then leaves it to VS Code. To change that, set `AGENT_MONITOR_HOLD_SECONDS` to a whole number of seconds in the same way, and set the PermissionRequest hook's `timeout` below to that number plus 10. The overlay ends the Hold itself; the hook's `timeout` is only a backstop in case it doesn't.
-
-### 4. Add the hooks to your user-level Claude Code settings
+### 3. Add the hooks to your user-level Claude Code settings
 
 Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it, keeping any hooks you already have. User-level settings apply to every project. The overlay never edits this file for you.
 
@@ -162,14 +158,14 @@ In the SessionStart and PermissionRequest hooks, replace the whole path inside `
 
 - **SessionStart and PermissionRequest are `command` hooks.** Claude Code runs [hooks/forward.mjs](hooks/forward.mjs) for them, which posts the event to the overlay. It reads the secret from `AGENT_MONITOR_SECRET` and the port from `AGENT_MONITOR_PORT` in its own environment, which it inherits from VS Code: that's why the secret is a user environment variable and VS Code has to be restarted after setting it. It prints nothing and exits 0 if the overlay isn't running or doesn't answer, so your Session carries on as normal.
   - Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
-  - PermissionRequest can't be an `http` hook either: when the overlay isn't running, an `http` PermissionRequest hook shows "A hook gave no usable answer, so it didn't check this action." in the Claude Code panel ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). For a Hold, the script waits for the overlay's answer and prints it. Its `timeout` is the Hold length plus 10 seconds (30 by default).
+  - PermissionRequest can't be an `http` hook either: when the overlay isn't running, an `http` PermissionRequest hook shows "A hook gave no usable answer, so it didn't check this action." in the Claude Code panel ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). For a Hold, the script waits for the overlay's answer and prints it. Its `timeout` is 30 seconds: the overlay's 20-second Hold plus 10. The overlay ends the Hold itself, so the `timeout` is only a backstop.
   - A PermissionRequest for AskUserQuestion isn't Held; the overlay answers it straight away.
 - **The other events are `http` hooks.** `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
 - PostToolUse and PostToolUseFailure record each finished tool call as a Step. PreToolUse isn't registered, so a Step appears when its tool finishes, not when it starts ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). SubagentStart and SubagentStop show where a Subagent's Steps begin and end.
 - The events other than PermissionRequest only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
 - Hooks are read when a Session starts, so start **new** Sessions after changing them.
 
-### 5. Install and run
+### 4. Install and run
 
 ```
 npm install

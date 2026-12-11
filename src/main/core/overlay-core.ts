@@ -20,7 +20,12 @@ import { createStepLog, keptValue, toolSummary, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
 
-export const DEFAULT_PERMISSION_HOLD_SECONDS = 20;
+/**
+ * How long a permission prompt is Held before it Falls through. VS Code shows its own prompt
+ * throughout, so this is how long the overlay's buttons stay live. The README's PermissionRequest
+ * hook `timeout` is this plus 10 seconds (ADR 0002): change both together.
+ */
+const PERMISSION_HOLD_MS = 20_000;
 
 /** Buddy colours, handed out in turn as Sessions are first seen. */
 export const BUDDY_PALETTE: readonly string[] = [
@@ -103,8 +108,6 @@ export interface DebugEntry {
 export interface OverlayCoreOptions {
   /** The shared secret every hook request must carry in the `x-agent-monitor-secret` header. */
   secret: string;
-  /** How long a permission prompt is Held before it Falls through. 20 seconds if not given. */
-  permissionHoldMs?: number;
   /** Called with a description of every accepted event, in the order it arrived. */
   debug?: (entry: DebugEntry) => void;
 }
@@ -193,11 +196,7 @@ function describeEvent(payload: HookPayload, outcome: DebugEntry["outcome"]): De
   return entry;
 }
 
-export function createOverlayCore({
-  secret,
-  permissionHoldMs = DEFAULT_PERMISSION_HOLD_SECONDS * 1000,
-  debug,
-}: OverlayCoreOptions): OverlayCore {
+export function createOverlayCore({ secret, debug }: OverlayCoreOptions): OverlayCore {
   const sessions = new Map<string, SessionRecord>();
   const listeners = new Set<(snapshot: BuddySnapshot) => void>();
   let sessionsSeen = 0;
@@ -317,7 +316,7 @@ export function createOverlayCore({
   /** Starts Holding: `respond` answers the hook's request, now or when the Hold ends. */
   function startHolding(record: HoldRecord, respond: (body: string) => void) {
     record.respond = respond;
-    record.timer = setTimeout(() => fallThrough(record), permissionHoldMs);
+    record.timer = setTimeout(() => fallThrough(record), PERMISSION_HOLD_MS);
   }
 
   /**

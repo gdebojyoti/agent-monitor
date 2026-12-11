@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOverlayCore, type OverlayCore } from "../src/main/core/overlay-core";
 
 const SECRET = "test-secret";
@@ -124,14 +124,19 @@ describe("hook forwarding script", () => {
     });
 
     it("prints nothing and exits 0 when the Hold Falls through", async () => {
-      await core.close();
-      core = createOverlayCore({ secret: SECRET, permissionHoldMs: 200 });
-      port = await core.listen(0);
+      // Only the overlay's timers, in this process: the script waits in real time in its own.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const shown = holdShown();
+        const result = runHook(fixture("PermissionRequest-Bash-suggestions"), env());
+        await shown;
+        await vi.advanceTimersByTimeAsync(20_000);
 
-      const result = await runHook(fixture("PermissionRequest-Bash-suggestions"), env());
-
-      expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
-      expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
+        expect(await result).toEqual({ code: 0, stdout: "", stderr: "" });
+        expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("prints nothing and exits 0 for a PermissionRequest for AskUserQuestion, which isn't Held", async () => {

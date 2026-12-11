@@ -925,18 +925,6 @@ describe("overlay core", () => {
         expect(holds()).toEqual([]);
         expect(buddy()?.state).toBe(state);
       });
-
-      it("Holds for as long as it's configured to", async () => {
-        await core.close();
-        core = createOverlayCore({ secret: SECRET, permissionHoldMs: 5_000 });
-        baseUrl = `http://127.0.0.1:${await core.listen(0)}`;
-        const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-
-        await vi.advanceTimersByTimeAsync(5_000);
-
-        expect(await response).toEqual({ status: 200, body: "" });
-        expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
-      });
     });
 
     it("does nothing for an answer to a Hold it doesn't know", async () => {

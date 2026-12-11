@@ -99,13 +99,9 @@ function printDebugEntry({ event, sessionId, source, reason, agentId, outcome }:
 async function start() {
   const result = readConfig();
   if (!result.ok) fail(result.problem);
-  const { port, secret, permissionHoldSeconds, debug } = result.config;
+  const { port, secret, debug } = result.config;
 
-  const core = createOverlayCore({
-    secret,
-    permissionHoldMs: permissionHoldSeconds * 1000,
-    debug: debug ? printDebugEntry : undefined,
-  });
+  const core = createOverlayCore({ secret, debug: debug ? printDebugEntry : undefined });
   try {
     await core.listen(port);
   } catch (error) {
