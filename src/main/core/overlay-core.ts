@@ -123,7 +123,8 @@ export interface OverlayCore {
    */
   getStepDetails(sessionId: string, stepId: number): StepDetails | null;
   /**
-   * Answers a held permission prompt and the Buddy goes back to Working. Returns false, changing
+   * Answers a held permission prompt. The Buddy goes back to Working, or to Idle after Deny, which
+   * ends Claude's turn as No does in VS Code (unless other prompts still wait). Returns false, changing
    * nothing, if the Hold isn't held any more (answered, fallen through or cleared), or for Always
    * allow on a Hold that can't offer it.
    */
@@ -176,11 +177,15 @@ function sameJson(a: unknown, b: unknown, depth = 0): boolean {
 /** The response that gives no decision, so Claude Code carries on as if the overlay weren't there. */
 const NO_DECISION = "";
 
+const DENIED_MESSAGE = "The user denied this in Agent Monitor.";
+
 /** The PermissionRequest hook output for the user's answer. */
 function permissionDecision(answer: PermissionAnswer, suggestions: unknown[]): string {
   const decision = {
     allow: { behavior: "allow" },
-    deny: { behavior: "deny" },
+    // Like No in VS Code, Deny ends Claude's turn. The message tells Claude that the user said no,
+    // so it doesn't take the denial for a fault in the hook.
+    deny: { behavior: "deny", message: DENIED_MESSAGE, interrupt: true },
     // Claude Code takes its own suggestions back as updatedPermissions unchanged.
     "always-allow": { behavior: "allow", updatedPermissions: suggestions },
   }[answer];
@@ -353,7 +358,8 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     if (!record || !record.respond) return false;
     if (answer === "always-allow" && record.suggestions.length === 0) return false;
     endHold(record, permissionDecision(answer, record.suggestions));
-    record.session.eventState = "working";
+    // Deny ends Claude's turn without a Stop, so nothing else would take the Buddy out of Working.
+    record.session.eventState = answer === "deny" ? "idle" : "working";
     refreshBuddy(record.session);
     publish();
     return true;

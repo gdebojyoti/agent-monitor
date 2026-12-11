@@ -681,8 +681,9 @@ describe("overlay core", () => {
       JSON.parse(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
 
     it.each([
-      ["allow", { behavior: "allow" }],
-      ["deny", { behavior: "deny" }],
+      ["allow", { behavior: "allow" }, "working"],
+      // Like No in VS Code, Deny ends Claude's turn. That turn sends no Stop, so the Buddy goes to Idle itself.
+      ["deny", { behavior: "deny", message: "The user denied this in Agent Monitor.", interrupt: true }, "idle"],
       [
         "always-allow",
         {
@@ -697,8 +698,9 @@ describe("overlay core", () => {
             },
           ],
         },
+        "working",
       ],
-    ] as const)("answers the Session with %s and goes back to Working", async (answer, expected) => {
+    ] as const)("answers the Session with %s, and the Buddy moves on", async (answer, expected, state) => {
       await post(fixture("UserPromptSubmit", session));
       const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
 
@@ -707,8 +709,21 @@ describe("overlay core", () => {
       const res = await response;
       expect(res.status).toBe(200);
       expect(JSON.parse(res.body)).toEqual(decision(expected));
-      expect(buddy()?.state).toBe("working");
+      expect(buddy()?.state).toBe(state);
       expect(holds()).toEqual([]);
+    });
+
+    it("keeps a Buddy at Needs you after a Deny while another prompt still waits", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      await hold(fixture("PermissionRequest-Bash-suggestions", session));
+      const [powerShell, bash] = holds();
+
+      core.answerPermission(powerShell!.id, "deny");
+      expect(buddy()?.state).toBe("needs-you");
+
+      core.answerPermission(bash!.id, "allow");
+      expect(buddy()?.state).toBe("working");
     });
 
     it("offers Always allow only when Claude Code sent permission suggestions", async () => {
