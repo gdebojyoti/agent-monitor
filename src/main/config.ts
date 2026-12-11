@@ -6,6 +6,8 @@ export const DEFAULT_PORT = 47820;
 export interface OverlayConfig {
   port: number;
   secret: string;
+  /** AGENT_MONITOR_DEBUG=1: print each event the overlay receives to its terminal. */
+  debug: boolean;
 }
 
 export type ConfigResult = { ok: true; config: OverlayConfig } | { ok: false; problem: string };
@@ -27,5 +29,5 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ConfigResult {
     return { ok: false, problem: `AGENT_MONITOR_PORT must be a port number from 1 to 65535, not "${rawPort}".` };
   }
 
-  return { ok: true, config: { port, secret } };
+  return { ok: true, config: { port, secret, debug: env.AGENT_MONITOR_DEBUG === "1" } };
 }

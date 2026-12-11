@@ -103,6 +103,8 @@ npm run dev
 
 `npm run dev` starts the overlay with hot reload. To run a production build instead, use `npm run build`, then `npm start`. Stop the overlay with Ctrl+C in its terminal.
 
+To see each event the overlay receives, set `AGENT_MONITOR_DEBUG=1` before starting it (in PowerShell: `$env:AGENT_MONITOR_DEBUG = "1"; npm run dev`). It prints one line per event to the terminal, such as `17:31:02.118 SessionStart 9ffb66ad source=startup → idle`. It prints the event, the start of the Session ID and what the event did, never prompts or tool data, and writes nothing to disk.
+
 If the overlay can't start, it shows a message saying why. The usual causes are a missing `AGENT_MONITOR_SECRET` (restart the terminal after step 1) or a port that's already in use.
 
 ## Development

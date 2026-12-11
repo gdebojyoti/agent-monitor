@@ -5,7 +5,7 @@ import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
-import { createOverlayCore, type OverlayCore } from "./core/overlay-core";
+import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
 
 const WINDOW_WIDTH = 320;
 const SCREEN_MARGIN = 12;
@@ -75,12 +75,24 @@ function createOverlayWindow(core: OverlayCore) {
   return window;
 }
 
+/** One line per event, e.g. "12:04:31.207 SessionStart 9ffb66ad source=startup → idle". */
+function printDebugEntry({ event, sessionId, source, reason, agentId, outcome }: DebugEntry) {
+  const now = new Date();
+  const time = now.toTimeString().slice(0, 8) + "." + String(now.getMilliseconds()).padStart(3, "0");
+  const details = [
+    source && `source=${source}`,
+    reason && `reason=${reason}`,
+    agentId && `agent=${agentId.slice(0, 8)}`,
+  ].filter(Boolean);
+  console.log([time, event, sessionId.slice(0, 8), ...details, "→", outcome].join(" "));
+}
+
 async function start() {
   const result = readConfig();
   if (!result.ok) fail(result.problem);
-  const { port, secret } = result.config;
+  const { port, secret, debug } = result.config;
 
-  const core = createOverlayCore({ secret });
+  const core = createOverlayCore({ secret, debug: debug ? printDebugEntry : undefined });
   try {
     await core.listen(port);
   } catch (error) {

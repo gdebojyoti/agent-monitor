@@ -54,9 +54,24 @@ interface SessionRecord {
   runningSubagents: Set<string>;
 }
 
+/** One accepted event, for diagnosing what Claude Code sends and in which order. */
+export interface DebugEntry {
+  event: string;
+  sessionId: string;
+  /** SessionStart's `source`. */
+  source?: string;
+  /** SessionEnd's `reason`. */
+  reason?: string;
+  agentId?: string;
+  /** The Buddy's state after the event, or "ignored" if it changed nothing. */
+  outcome: SessionState | "ignored";
+}
+
 export interface OverlayCoreOptions {
   /** The shared secret every hook request must carry in the `x-agent-monitor-secret` header. */
   secret: string;
+  /** Called with a description of every accepted event, in the order it arrived. */
+  debug?: (entry: DebugEntry) => void;
 }
 
 export interface OverlayCore {
@@ -93,22 +108,32 @@ function freezeBuddy(buddy: Buddy): Buddy {
   return Object.freeze(buddy);
 }
 
-export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
+/** What the debug log says about an event. Never includes the prompt or tool data. */
+function describeEvent(payload: HookPayload, outcome: DebugEntry["outcome"]): DebugEntry {
+  const entry: DebugEntry = { event: payload.hook_event_name, sessionId: payload.session_id, outcome };
+  if (typeof payload.source === "string") entry.source = payload.source;
+  if (typeof payload.reason === "string") entry.reason = payload.reason;
+  if (typeof payload.agent_id === "string") entry.agentId = payload.agent_id;
+  return entry;
+}
+
+export function createOverlayCore({ secret, debug }: OverlayCoreOptions): OverlayCore {
   const sessions = new Map<string, SessionRecord>();
   const listeners = new Set<(snapshot: BuddySnapshot) => void>();
   let sessionsSeen = 0;
   let snapshot: BuddySnapshot = Object.freeze([]);
 
-  function handleEvent(payload: HookPayload) {
+  /** Applies an event to its Session's Buddy. Returns the Buddy's state after it, or "ignored". */
+  function handleEvent(payload: HookPayload): DebugEntry["outcome"] {
     const { session_id: sessionId, hook_event_name: event } = payload;
     const agentId = typeof payload.agent_id === "string" ? payload.agent_id : null;
     let session = sessions.get(sessionId);
 
     // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
-    if (event === "SubagentStop" && !(agentId && session?.runningSubagents.delete(agentId))) return;
+    if (event === "SubagentStop" && !(agentId && session?.runningSubagents.delete(agentId))) return "ignored";
     // A Session first seen as it ends will never do anything, so its Buddy would only be clutter.
     // The VS Code extension sends this for a Session that was opened but never prompted.
-    if (event === "SessionEnd" && !session) return;
+    if (event === "SessionEnd" && !session) return "ignored";
 
     if (!session) {
       session = {
@@ -138,6 +163,7 @@ export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
     session.buddy = freezeBuddy(buddy);
 
     publish();
+    return buddy.state;
   }
 
   function publish() {
@@ -185,7 +211,8 @@ export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
     req.on("end", () => {
       const payload = parsePayload(Buffer.concat(chunks).toString("utf8"));
       if (!payload) return reply(400);
-      handleEvent(payload);
+      const outcome = handleEvent(payload);
+      debug?.(describeEvent(payload, outcome));
       // Every event in this slice only reports, so it gets an immediate empty 200.
       reply(200);
     });

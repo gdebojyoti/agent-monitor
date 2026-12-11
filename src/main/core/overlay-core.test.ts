@@ -3,7 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BuddySnapshot } from "../../shared/buddy";
-import { BUDDY_PALETTE, createOverlayCore, SECRET_HEADER, type OverlayCore } from "./overlay-core";
+import {
+  BUDDY_PALETTE,
+  createOverlayCore,
+  SECRET_HEADER,
+  type DebugEntry,
+  type OverlayCore,
+} from "./overlay-core";
 
 const SECRET = "test-secret";
 const fixturesDir = path.resolve(__dirname, "../../../test/fixtures/hooks");
@@ -359,6 +365,53 @@ describe("overlay core", () => {
 
     it("accepts a POST to /hooks itself", async () => {
       expect((await post(fixture("SessionStart-startup"), { pathname: "/hooks" })).status).toBe(200);
+    });
+  });
+
+  describe("debug log", () => {
+    let entries: DebugEntry[];
+    let debugCore: OverlayCore;
+    let debugUrl: string;
+
+    beforeEach(async () => {
+      entries = [];
+      debugCore = createOverlayCore({ secret: SECRET, debug: (entry) => entries.push(entry) });
+      debugUrl = `http://127.0.0.1:${await debugCore.listen(0)}`;
+    });
+
+    afterEach(() => debugCore.close());
+
+    const postToDebugCore = (payload: Payload, secret = SECRET) =>
+      fetch(`${debugUrl}/hooks`, {
+        method: "POST",
+        headers: { [SECRET_HEADER]: secret },
+        body: JSON.stringify(payload),
+      });
+
+    it("describes each event in the order it arrived, and what it did", async () => {
+      await postToDebugCore(fixture("SessionStart-startup", { session_id: "s" }));
+      await postToDebugCore(fixture("UserPromptSubmit", { session_id: "s" }));
+      await postToDebugCore(fixture("SubagentStop", { session_id: "s" }));
+      await postToDebugCore(fixture("SessionEnd-other", { session_id: "s" }));
+
+      expect(entries).toEqual([
+        { event: "SessionStart", sessionId: "s", source: "startup", outcome: "idle" },
+        { event: "UserPromptSubmit", sessionId: "s", outcome: "working" },
+        { event: "SubagentStop", sessionId: "s", agentId: "ab148492a618fa571", outcome: "ignored" },
+        { event: "SessionEnd", sessionId: "s", reason: "other", outcome: "ended" },
+      ] satisfies DebugEntry[]);
+    });
+
+    it("never includes the prompt", async () => {
+      await postToDebugCore(fixture("UserPromptSubmit", { prompt: "my secret plan" }));
+
+      expect(JSON.stringify(entries)).not.toContain("my secret plan");
+    });
+
+    it("describes nothing for a rejected request", async () => {
+      await postToDebugCore(fixture("SessionStart-startup"), "wrong");
+
+      expect(entries).toEqual([]);
     });
   });
 
