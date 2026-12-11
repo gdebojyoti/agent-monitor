@@ -43,13 +43,18 @@ export function createStepLog(): StepLog {
       if (startIndex !== -1) {
         const start = steps[startIndex]!;
         const next = [...steps];
-        next[startIndex] = Object.freeze({ ...start, summary: draft.step.summary, outcome: draft.step.outcome });
+        next[startIndex] = Object.freeze({
+          ...start,
+          revision: start.revision + 1,
+          summary: draft.step.summary,
+          outcome: draft.step.outcome,
+        });
         details.set(start.id, draft.details);
         steps = Object.freeze(next);
         return true;
       }
 
-      const step: Step = Object.freeze({ id: nextId++, ...draft.step });
+      const step: Step = Object.freeze({ id: nextId++, revision: 1, ...draft.step });
       if (step.subagent) Object.freeze(step.subagent);
       details.set(step.id, draft.details);
       const next = [...steps, step];
@@ -77,7 +82,7 @@ const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
 function describeStep(
   payload: Record<string, unknown>,
   subagent: Subagent | null,
-): { step: Omit<Step, "id">; details: StepDetails } | null {
+): { step: Omit<Step, "id" | "revision">; details: StepDetails } | null {
   switch (payload.hook_event_name) {
     case "PostToolUse":
     case "PostToolUseFailure": {

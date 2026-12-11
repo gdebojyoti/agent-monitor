@@ -27,6 +27,11 @@ export interface Subagent {
 export interface Step {
   /** Unique within its Buddy, and increasing in the order the Buddy's Steps were recorded. */
   id: number;
+  /**
+   * Starts at 1 and goes up each time the Step is updated in place with new details, as a
+   * Subagent's start Step is when the Agent call that launched it finishes.
+   */
+  revision: number;
   kind: StepKind;
   /** The tool's name for a tool Step, or the Subagent's type for a Subagent Step. */
   name: string;

@@ -161,10 +161,11 @@ describe("overlay core", () => {
       expect(others).toEqual([]);
       expect(buddy!.steps.map(({ id: _, ...step }) => step)).toEqual([
         // The Agent call that launched the Subagent is shown on its start Step, not as a Step of its own.
-        { kind: "subagent-start", name: "general-purpose", summary: "Check npm version", outcome: "succeeded", subagent },
-        { kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
+        { kind: "subagent-start", revision: 2, name: "general-purpose", summary: "Check npm version", outcome: "succeeded", subagent },
+        { kind: "tool", revision: 1, name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
         {
           kind: "subagent-stop",
+          revision: 1,
           name: "general-purpose",
           summary: "`npm --version` printed **11.12.1**.",
           outcome: "succeeded",
@@ -204,6 +205,22 @@ describe("overlay core", () => {
       });
     });
 
+    it("marks a Step as revised when its details change, and only then", async () => {
+      // The renderer receives a copy of every Step with each snapshot, so it can't tell from
+      // the Step object whether an expanded Step's details need fetching again.
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-Read", session));
+      const revisions = () => core.getBuddies()[0]!.steps.map((s) => s.revision);
+      const before = revisions();
+
+      await post(fixture("PostToolUse-Agent", session));
+      await post(fixture("UserPromptSubmit", session));
+
+      const after = revisions();
+      expect(after[0]).toBeGreaterThan(before[0]!);
+      expect(after[1]).toBe(before[1]);
+    });
+
     it("records an Agent call as a Step of its own if its Subagent's start wasn't seen", async () => {
       // For example, when the overlay was started while the Subagent was running.
       await post(fixture("PostToolUse-Agent-foreground", session));
@@ -241,7 +258,7 @@ describe("overlay core", () => {
 
       expect(core.getBuddies()[0]?.state).toBe("working");
       expect(steps()).toEqual([
-        { id: expect.any(Number), kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent: null },
+        { id: expect.any(Number), revision: 1, kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent: null },
       ]);
     });
 

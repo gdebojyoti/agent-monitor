@@ -74,8 +74,9 @@ function DetailValue({ value }: { value: unknown }) {
 
 function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step: Step; onShown: () => void }) {
   const [details, setDetails] = useState<StepDetails | null | "loading">("loading");
-  // Depends on the Step itself, not just its id: a Subagent's start Step is updated in place
-  // when the Agent call that launched it finishes, and its details change with it.
+  // Fetched again only when the Step's details change, as a Subagent's start Step's do when the
+  // Agent call that launched it finishes. Not on every snapshot: each one brings a new copy of
+  // every Step, and an expanded Step's details can be large.
   useEffect(() => {
     let active = true;
     void window.agentMonitor.getStepDetails(sessionId, step.id).then((fetched) => {
@@ -84,7 +85,7 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
     return () => {
       active = false;
     };
-  }, [sessionId, step]);
+  }, [sessionId, step.id, step.revision]);
   useLayoutEffect(() => {
     if (details !== "loading") onShown();
     // Only once the details have arrived and taken their space.
@@ -223,6 +224,11 @@ function StepList({ buddy }: { buddy: Buddy }) {
       ref={ref}
       aria-label={`Steps of ${buddy.label.folder || "this Session"}`}
       onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
+      // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
+      // list doesn't undo it. The window never has keyboard focus, so the wheel and scrollbar are the
+      // only ways to scroll. Clicking a Step also lands here, before its click sets a new anchor.
+      onWheel={() => (anchor.current = null)}
+      onPointerDown={() => (anchor.current = null)}
     >
       {buddy.steps.map((step) => (
         <StepRow
