@@ -317,6 +317,11 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
         {asker} wants to use <strong>{tool}</strong>
       </p>
       {hold.summary && <p className="hold__summary">{hold.summary}</p>}
+      {hold.cwd && (
+        <p className="hold__cwd" title={hold.cwd}>
+          in {hold.cwd}
+        </p>
+      )}
       <details className="hold__input">
         <summary>Input</summary>
         <StepDetailsBoundary>

@@ -65,6 +65,8 @@ export interface PermissionHold {
   toolName: string;
   /** One line that suits the tool, as for a Step. */
   summary: string;
+  /** The folder the tool call would run in: the request's `cwd`. Empty if it wasn't sent. */
+  cwd: string;
   /** The tool's input, with long text shortened as in a Step's details. */
   input: unknown;
   /** Whether `input` leaves part of the call out. Allow approves the whole call, not what's shown. */

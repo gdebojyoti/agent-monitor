@@ -313,6 +313,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
         id: ++holdsMade,
         toolName,
         summary: toolSummary(toolName, payload.tool_input, payload.cwd),
+        cwd: typeof payload.cwd === "string" ? payload.cwd : "",
         input: shownInput,
         // Long text is cut and deep nesting replaced; either way it no longer equals what was sent.
         inputShortened: !sameJson(shownInput, payload.tool_input ?? null),

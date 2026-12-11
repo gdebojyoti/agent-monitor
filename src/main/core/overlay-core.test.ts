@@ -668,6 +668,7 @@ describe("overlay core", () => {
           id: expect.any(Number),
           toolName: "PowerShell",
           summary: "npm --version",
+          cwd: "C:\\work\\agent-monitor",
           input: { command: "npm --version", description: "Check npm version" },
           inputShortened: false,
           alwaysAllow: ["Allow PowerShell(npm --version) for this project (just you)"],
@@ -713,6 +714,15 @@ describe("overlay core", () => {
       await hold(fixture(name, { ...session, ...overrides }));
 
       expect(holds()[0]?.alwaysAllow).toEqual(expected);
+    });
+
+    it("shows the folder each call would run in, which the Buddy's folder name alone can't tell apart", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, cwd: "D:\\Old\\agent-monitor" }));
+      await hold(fixture("PermissionRequest-Bash-suggestions", { ...session, cwd: undefined }));
+
+      expect(buddy()?.label.folder).toBe("agent-monitor");
+      expect(holds().map((h) => h.cwd)).toEqual(["D:\\Old\\agent-monitor", ""]);
     });
 
     it("says when the Input it shows has been shortened, since Allow approves the whole call", async () => {
