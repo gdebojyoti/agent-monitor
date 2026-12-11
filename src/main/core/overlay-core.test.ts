@@ -356,6 +356,15 @@ describe("overlay core", () => {
       expect(core.getBuddies()).toEqual([]);
     });
 
+    it("survives a SessionStart whose source isn't a string, and keeps serving", async () => {
+      // A value String() can't convert: it throws "Cannot convert object to primitive value".
+      const res = await post(fixture("SessionStart-startup", { session_id: "odd", source: { toString: 1 } }));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["odd", "idle"]]);
+      expect((await post(fixture("UserPromptSubmit", { session_id: "odd" }))).status).toBe(200);
+    });
+
     it("answers 404 to anything but a POST under /hooks", async () => {
       expect((await post(fixture("SessionStart-startup"), { pathname: "/other" })).status).toBe(404);
       expect((await post(fixture("SessionStart-startup"), { method: "GET" })).status).toBe(404);

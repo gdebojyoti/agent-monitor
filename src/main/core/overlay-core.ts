@@ -143,7 +143,8 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
           colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
           state: STATE_WHEN_FIRST_SEEN_MIDWAY,
         },
-        awaitingFirstPrompt: event === "SessionStart" && FRESH_SESSION_SOURCES.has(String(payload.source)),
+        awaitingFirstPrompt:
+          event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
         runningSubagents: new Set(),
       };
       sessions.set(sessionId, session);
@@ -211,7 +212,14 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     req.on("end", () => {
       const payload = parsePayload(Buffer.concat(chunks).toString("utf8"));
       if (!payload) return reply(400);
-      const outcome = handleEvent(payload);
+      let outcome: DebugEntry["outcome"];
+      try {
+        outcome = handleEvent(payload);
+      } catch (error) {
+        // An event that can't be applied fails only its own request, never the whole overlay.
+        console.error("Agent Monitor: couldn't apply a hook event", error);
+        return reply(500);
+      }
       debug?.(describeEvent(payload, outcome));
       // Every event in this slice only reports, so it gets an immediate empty 200.
       reply(200);

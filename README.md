@@ -14,7 +14,7 @@ The overlay learns about Sessions from Claude Code hooks, which post each event 
 
 ### 1. Choose a shared secret
 
-The overlay only accepts requests that carry a shared secret, so other programs on your machine can't feed it fake Sessions. Set it once as a **user** environment variable, so that both VS Code and the overlay can read it. In PowerShell:
+The overlay only accepts requests that carry a shared secret. This keeps out web pages, other users' programs, and any program that doesn't know the secret. It isn't a wall against programs running as you: any of them can read your user environment variables, and with the secret they could send the overlay fake Sessions. Set it once as a **user** environment variable, so that both VS Code and the overlay can read it. In PowerShell:
 
 ```powershell
 $bytes = New-Object byte[] 32

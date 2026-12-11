@@ -12,15 +12,20 @@ function useBuddies(): BuddySnapshot {
   const [buddies, setBuddies] = useState<BuddySnapshot>([]);
   useEffect(() => {
     let received = false;
+    let active = true;
     const unsubscribe = window.agentMonitor.onBuddies((snapshot) => {
       received = true;
       setBuddies(snapshot);
     });
-    // A snapshot pushed before this subscribed is newer than the one fetched here.
+    // A pushed snapshot is newer than the one fetched here. And once this effect is cleaned
+    // up (StrictMode runs it twice in development), its late reply must not overwrite anything.
     void window.agentMonitor.getBuddies().then((snapshot) => {
-      if (!received) setBuddies(snapshot);
+      if (active && !received) setBuddies(snapshot);
     });
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
   return buddies;
 }
