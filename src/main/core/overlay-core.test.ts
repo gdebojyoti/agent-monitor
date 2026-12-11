@@ -59,6 +59,7 @@ describe("overlay core", () => {
         label: { folder: "agent-monitor", prompt: null },
         colour: expect.any(String),
         state: "idle",
+        steps: [],
       },
     ] satisfies BuddySnapshot);
   });
@@ -144,6 +145,308 @@ describe("overlay core", () => {
       await post(fixture("SubagentStop-general-purpose", session));
 
       expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
+    });
+
+    it("records a background Subagent's start, tool calls and stop as Steps on its parent's Buddy", async () => {
+      // A background Agent call finishes as soon as its Subagent has started.
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-Agent", session));
+      await post(fixture("PostToolUse-PowerShell-subagent", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      const subagent = { id: "afe02f9258efa7165", type: "general-purpose" };
+      const [buddy, ...others] = core.getBuddies();
+      expect(others).toEqual([]);
+      expect(buddy!.steps.map(({ id: _, ...step }) => step)).toEqual([
+        // The Agent call that launched the Subagent is shown on its start Step, not as a Step of its own.
+        { kind: "subagent-start", revision: 2, name: "general-purpose", summary: "Check npm version", outcome: "succeeded", subagent },
+        { kind: "tool", revision: 1, name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
+        {
+          kind: "subagent-stop",
+          revision: 1,
+          name: "general-purpose",
+          summary: "`npm --version` printed **11.12.1**.",
+          outcome: "succeeded",
+          subagent,
+        },
+      ]);
+      const [start, , stop] = buddy!.steps;
+      const agentCall = fixture("PostToolUse-Agent");
+      expect(core.getStepDetails("parent", start!.id)).toEqual({
+        input: agentCall.tool_input,
+        result: agentCall.tool_response,
+      });
+      expect(core.getStepDetails("parent", stop!.id)).toEqual({
+        input: null,
+        result: "`npm --version` printed **11.12.1**.",
+      });
+    });
+
+    it("shows a foreground Subagent's Agent call on its start Step, though the call finishes last", async () => {
+      // Recorded from one foreground run: the Agent call finishes after its Subagent stops.
+      const ofSubagent = { ...session, agent_id: "aa03f64560a9a650a" };
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("SubagentStart-general-purpose", ofSubagent));
+      await post(fixture("PostToolUse-PowerShell-subagent", ofSubagent));
+      await post(fixture("SubagentStop-general-purpose", ofSubagent));
+      await post(fixture("PostToolUse-Agent-foreground", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+        ["subagent-start", "general-purpose", "Run npm --version"],
+        ["tool", "PowerShell", "npm --version"],
+        ["subagent-stop", "general-purpose", "`npm --version` printed **11.12.1**."],
+      ]);
+      const start = core.getBuddies()[0]!.steps[0]!;
+      expect(core.getStepDetails("parent", start.id)?.result).toMatchObject({
+        status: "completed",
+        agentId: "aa03f64560a9a650a",
+      });
+    });
+
+    it("marks a Step as revised when its details change, and only then", async () => {
+      // The renderer receives a copy of every Step with each snapshot, so it can't tell from
+      // the Step object whether an expanded Step's details need fetching again.
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-Read", session));
+      const revisions = () => core.getBuddies()[0]!.steps.map((s) => s.revision);
+      const before = revisions();
+
+      await post(fixture("PostToolUse-Agent", session));
+      await post(fixture("UserPromptSubmit", session));
+
+      const after = revisions();
+      expect(after[0]).toBeGreaterThan(before[0]!);
+      expect(after[1]).toBe(before[1]);
+    });
+
+    it("records an Agent call as a Step of its own if its Subagent's start wasn't seen", async () => {
+      // For example, when the overlay was started while the Subagent was running.
+      await post(fixture("PostToolUse-Agent-foreground", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+        ["tool", "Agent", "Run npm --version"],
+      ]);
+    });
+
+    it("records no Step for the SubagentStop that follows every Stop", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("Stop", session));
+      await post(fixture("SubagentStop", session));
+
+      expect(core.getBuddies()[0]?.steps).toEqual([]);
+    });
+
+    it("records a Subagent's second SubagentStop only once", async () => {
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => s.kind)).toEqual(["subagent-start", "subagent-stop"]);
+    });
+  });
+
+  describe("Steps", () => {
+    const session = { session_id: "stepping" };
+    const steps = () => core.getBuddies()[0]?.steps;
+
+    it("records a succeeded Step for PostToolUse and shows the Buddy as Working", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("PostToolUse-PowerShell", session));
+
+      expect(core.getBuddies()[0]?.state).toBe("working");
+      expect(steps()).toEqual([
+        { id: expect.any(Number), revision: 1, kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent: null },
+      ]);
+    });
+
+    it("keeps Steps in the order their tools finished, each with its input and result", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      const toolCalls = ["PostToolUse-Read", "PostToolUse-Grep", "PostToolUseFailure-Bash", "PostToolUse-Skill"];
+      for (const name of toolCalls) await post(fixture(name, session));
+
+      expect(steps()?.map((s) => [s.name, s.outcome])).toEqual([
+        ["Read", "succeeded"],
+        ["Grep", "succeeded"],
+        ["Bash", "failed"],
+        ["Skill", "succeeded"],
+      ]);
+      const ids = steps()!.map((s) => s.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual([...ids].sort((a, b) => a - b));
+
+      const skill = fixture("PostToolUse-Skill");
+      expect(core.getStepDetails("stepping", ids[3]!)).toEqual({
+        input: skill.tool_input,
+        result: { success: true, commandName: "mattpocock-skills:pr" },
+      });
+    });
+
+    it.each([
+      ["PostToolUse-PowerShell", {}, "npm --version"],
+      ["PostToolUse-Grep", {}, "PostToolUseFailure|SessionEnd|PreToolUse"],
+      ["PostToolUse-Agent", {}, "Check npm version"],
+      ["PostToolUse-Skill", {}, "mattpocock-skills:pr"],
+      ["PostToolUse-AskUserQuestion", {}, "What is your favourite colour?"],
+      // A file inside the Session's folder is shown relative to it.
+      ["PostToolUse-Read", {}, "experiment\\scratch-README.md"],
+      ["PostToolUse-Read", { tool_name: "Edit", tool_input: { file_path: "D:\\elsewhere\\a.ts" } }, "D:\\elsewhere\\a.ts"],
+      ["PostToolUse-Read", { tool_name: "Write", cwd: "/home/dev/site", tool_input: { file_path: "/home/dev/site/src/a.ts" } }, "src/a.ts"],
+      ["PostToolUse-Read", { tool_name: "NotebookEdit", tool_input: { notebook_path: "C:\\work\\agent-monitor\\n.ipynb" } }, "n.ipynb"],
+      ["PostToolUse-Read", { tool_name: "Glob", tool_input: { pattern: "src/**/*.ts" } }, "src/**/*.ts"],
+      ["PostToolUse-Read", { tool_name: "WebFetch", tool_input: { url: "https://example.com", prompt: "x" } }, "https://example.com"],
+      ["PostToolUse-Read", { tool_name: "WebSearch", tool_input: { query: "electron focusable" } }, "electron focusable"],
+      // Any other tool: the first text in its input.
+      ["PostToolUse-Read", { tool_name: "mcp__db__query", tool_input: { limit: 5, sql: "select 1" } }, "select 1"],
+      ["PostToolUse-Read", { tool_name: "mcp__db__ping", tool_input: { retries: 2 } }, ""],
+      ["PostToolUse-Read", { tool_name: "Odd", tool_input: "not an object" }, ""],
+    ])("summarises a %s Step in one line (%j)", async (name, overrides, summary) => {
+      await post(fixture(name, { ...session, ...overrides }));
+
+      expect(steps()?.[0]?.summary).toBe(summary);
+    });
+
+    it("keeps a long, multi-line command to one short line", async () => {
+      await post(fixture("PostToolUse-Bash", { ...session, tool_input: { command: "git add .\n\ngit commit -m 'x'" } }));
+      await post(fixture("PostToolUse-Bash", session));
+
+      const [short, long] = steps()!.map((s) => s.summary);
+      expect(short).toBe("git add . git commit -m 'x'");
+      expect(long).toMatch(/^node -e 'const fs=require\("fs"\);.*…$/);
+      expect(Array.from(long!).length).toBeLessThanOrEqual(120);
+    });
+
+    it("keeps each Buddy's last 200 Steps, dropping the oldest first", async () => {
+      const run = (i: number, session_id = "stepping") =>
+        post(fixture("PostToolUse-PowerShell", { session_id, tool_input: { command: `echo ${i}` } }));
+      for (let i = 1; i <= 203; i++) await run(i);
+      await run(1, "other-session");
+
+      const [buddy, other] = core.getBuddies();
+      expect(buddy!.steps).toHaveLength(200);
+      expect(buddy!.steps[0]?.summary).toBe("echo 4");
+      expect(buddy!.steps.at(-1)?.summary).toBe("echo 203");
+      expect(other!.steps.map((s) => s.summary)).toEqual(["echo 1"]);
+
+      const firstKeptId = buddy!.steps[0]!.id;
+      expect(core.getStepDetails("stepping", firstKeptId)?.input).toEqual({ command: "echo 4" });
+      // The dropped Steps' details go too, so memory stays bounded.
+      for (let id = firstKeptId - 3; id < firstKeptId; id++) {
+        expect(core.getStepDetails("stepping", id)).toBeNull();
+      }
+    });
+
+    describe("long text in details", () => {
+      // Lines "line 00001" to "line 03000": 32,999 characters.
+      const lines = Array.from({ length: 3000 }, (_, i) => `line ${String(i + 1).padStart(5, "0")}`);
+      const longOutput = lines.join("\n");
+      const GAP = /\n… ([\d,]+) characters not shown …\n/;
+
+      const detailsOf = async (overrides: Payload) => {
+        await post(fixture("PostToolUse-Bash", { ...session, ...overrides }));
+        const step = steps()!.at(-1)!;
+        return core.getStepDetails("stepping", step.id)!;
+      };
+
+      it("keeps the first and last 5,000 characters of long text, cut at line breaks", async () => {
+        const { result } = await detailsOf({ tool_response: { stdout: longOutput, stderr: "" } });
+        const stdout = (result as { stdout: string }).stdout;
+
+        const [head, tail] = stdout.split(GAP.exec(stdout)![0]);
+        expect(head!.length).toBeLessThanOrEqual(5000);
+        expect(tail!.length).toBeLessThanOrEqual(5000);
+        expect(head!.length).toBeGreaterThan(4000);
+        expect(tail!.length).toBeGreaterThan(4000);
+        // Whole lines only, from the very start and to the very end.
+        const headLines = head!.split("\n");
+        const tailLines = tail!.split("\n");
+        expect(headLines).toEqual(lines.slice(0, headLines.length));
+        expect(tailLines).toEqual(lines.slice(-tailLines.length));
+        // The gap counts exactly what was left out: the lines between, and their line breaks.
+        const omitted = lines.slice(headLines.length, lines.length - tailLines.length);
+        const omittedChars = omitted.join("\n").length + 2;
+        expect(GAP.exec(stdout)![1]).toBe(omittedChars.toLocaleString("en-US"));
+      });
+
+      it("cuts one long line at 5,000 characters from each end", async () => {
+        const line = "a".repeat(20_000) + "b".repeat(20_000);
+        const { result } = await detailsOf({ tool_response: { stdout: line, stderr: "" } });
+
+        expect((result as { stdout: string }).stdout).toBe(
+          "a".repeat(5000) + "\n… 30,000 characters not shown …\n" + "b".repeat(5000),
+        );
+      });
+
+      it("shortens long text anywhere in a Step's details", async () => {
+        const shortened = expect.stringMatching(/^line 00001\n[\s\S]*\n… [\d,]+ characters not shown …\n[\s\S]*line 03000$/);
+
+        const { input } = await detailsOf({ tool_name: "Write", tool_input: { file_path: "a.txt", content: longOutput } });
+        expect(input).toEqual({ file_path: "a.txt", content: shortened });
+
+        const nested = await detailsOf({ tool_response: { content: [{ type: "text", text: longOutput }] } });
+        expect(nested.result).toEqual({ content: [{ type: "text", text: shortened }] });
+
+        await post(fixture("PostToolUseFailure-Bash", { ...session, error: longOutput }));
+        expect(core.getStepDetails("stepping", steps()!.at(-1)!.id)?.result).toEqual(shortened);
+
+        await post(fixture("SubagentStart-general-purpose", session));
+        await post(fixture("SubagentStop-general-purpose", { ...session, last_assistant_message: longOutput }));
+        expect(core.getStepDetails("stepping", steps()!.at(-1)!.id)?.result).toEqual(shortened);
+      });
+
+      it("cuts off nesting deeper than 100 levels, and still records the Step", async () => {
+        const nested = (depth: number) => '{"a":'.repeat(depth) + '"leaf"' + "}".repeat(depth);
+        for (const depth of [100, 101, 100_000]) {
+          const body = JSON.stringify(fixture("PostToolUse-Bash", session)).replace(
+            /"tool_response":\{[^}]*\}/,
+            `"tool_response":${nested(depth)}`,
+          );
+          expect((await post(body)).status, `depth ${depth}`).toBe(200);
+        }
+
+        const depthOf = (value: unknown) => {
+          let depth = 0;
+          while (typeof value === "object" && value !== null) [value, depth] = [(value as { a: unknown }).a, depth + 1];
+          return [depth, value];
+        };
+        const results = steps()!.map((s) => core.getStepDetails("stepping", s.id)!.result);
+        expect(results.map(depthOf)).toEqual([
+          [100, "leaf"],
+          [100, "… nested too deeply to show …"],
+          [100, "… nested too deeply to show …"],
+        ]);
+      });
+
+      it("keeps text of 10,000 characters or fewer whole", async () => {
+        const text = "x".repeat(10_000);
+        const { result } = await detailsOf({ tool_response: { stdout: text, stderr: "" } });
+
+        expect(result).toEqual({ stdout: text, stderr: "" });
+      });
+    });
+
+    it("has no details for a Step or Session it doesn't know", async () => {
+      await post(fixture("PostToolUse-Read", session));
+      const [step] = steps()!;
+
+      expect(core.getStepDetails("stepping", step!.id + 1)).toBeNull();
+      expect(core.getStepDetails("someone-else", step!.id)).toBeNull();
+    });
+
+    it("records a failed Step for PostToolUseFailure, with its error as the result", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("PostToolUseFailure-Bash", session));
+
+      expect(core.getBuddies()[0]?.state).toBe("working");
+      const [step] = steps()!;
+      expect(step).toMatchObject({ kind: "tool", name: "Bash", summary: "exit 3", outcome: "failed" });
+      expect(core.getStepDetails("stepping", step!.id)).toEqual({
+        input: { command: "exit 3", description: "Exit with status 3 to trigger a tool failure" },
+        result: "Exit code 3\n\n\n(Bash returned no output)",
+      });
     });
   });
 
@@ -290,6 +593,18 @@ describe("overlay core", () => {
       expect(Object.isFrozen(sent)).toBe(true);
       expect(Object.isFrozen(sent[0])).toBe(true);
       expect(Object.isFrozen(sent[0]?.label)).toBe(true);
+    });
+
+    it("never lets a subscriber change a Step already sent", async () => {
+      let sent: BuddySnapshot = [];
+      core.subscribe((snapshot) => (sent = snapshot));
+
+      await post(fixture("PostToolUse-PowerShell-subagent"));
+
+      const steps = sent[0]!.steps;
+      expect(Object.isFrozen(steps)).toBe(true);
+      expect(Object.isFrozen(steps[0])).toBe(true);
+      expect(Object.isFrozen(steps[0]?.subagent)).toBe(true);
     });
 
     it("keeps answering hooks and notifying others when a subscriber throws", async () => {

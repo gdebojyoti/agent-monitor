@@ -45,6 +45,10 @@ function createOverlayWindow(core: OverlayCore) {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    // Clicking a Buddy or a Step must not take keyboard focus from the app the user is typing in.
+    // When the overlay gets a text field (the "Other" answer), it'll make itself focusable while
+    // that field is in use.
+    focusable: false,
     // Shown with showInactive() below, so it never takes keyboard focus on its own.
     show: false,
     webPreferences: {
@@ -105,6 +109,9 @@ async function start() {
   }
 
   ipcMain.handle(IPC.getBuddies, () => core.getBuddies());
+  ipcMain.handle(IPC.getStepDetails, (_event, sessionId: unknown, stepId: unknown) =>
+    typeof sessionId === "string" && typeof stepId === "number" ? core.getStepDetails(sessionId, stepId) : null,
+  );
   ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
     if (typeof height !== "number" || !Number.isFinite(height)) return;
     contentHeight = Math.ceil(height);

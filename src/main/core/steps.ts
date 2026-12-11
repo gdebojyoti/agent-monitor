@@ -1,0 +1,246 @@
+// The Step recorder: turns hook events into a Buddy's Steps and keeps their input and result,
+// with long text shortened to its start and end.
+import type { Step, StepDetails, Subagent } from "../../shared/buddy";
+
+/** Each Buddy keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
+export const MAX_STEPS_PER_BUDDY = 200;
+
+const SUMMARY_LENGTH = 120;
+
+/** One Session's Steps. */
+export interface StepLog {
+  /** The latest Steps, oldest first. Frozen, and replaced rather than changed when a Step is recorded. */
+  readonly steps: readonly Step[];
+  /**
+   * Records the Step an event describes, if it describes one, dropping the oldest Step past
+   * MAX_STEPS_PER_BUDDY. `subagent` is the Subagent the event came from, or null for the Session
+   * itself. Returns whether a Step was recorded.
+   */
+  record(payload: Record<string, unknown>, subagent: Subagent | null): boolean;
+  /** A Step's input and result as kept, or null if there's no such Step (any more). */
+  details(stepId: number): StepDetails | null;
+}
+
+export function createStepLog(): StepLog {
+  let steps: readonly Step[] = Object.freeze([]);
+  const details = new Map<number, StepDetails>();
+  let nextId = 1;
+
+  return {
+    get steps() {
+      return steps;
+    },
+    record(payload, subagent) {
+      const draft = describeStep(payload, subagent);
+      if (!draft) return false;
+
+      // The Agent call that launched a Subagent is shown on the Subagent's start Step, which is
+      // where its Steps begin. The call finishes after SubagentStart, and for a foreground
+      // Subagent only after SubagentStop, so the start Step is updated where it stands.
+      const launched = launchedSubagentId(payload);
+      const startIndex = launched
+        ? steps.findIndex((s) => s.kind === "subagent-start" && s.subagent?.id === launched)
+        : -1;
+      if (startIndex !== -1) {
+        const start = steps[startIndex]!;
+        const next = [...steps];
+        next[startIndex] = Object.freeze({
+          ...start,
+          revision: start.revision + 1,
+          summary: draft.step.summary,
+          outcome: draft.step.outcome,
+        });
+        details.set(start.id, keptDetails(draft.details));
+        steps = Object.freeze(next);
+        return true;
+      }
+
+      const step: Step = Object.freeze({ id: nextId++, revision: 1, ...draft.step });
+      if (step.subagent) Object.freeze(step.subagent);
+      details.set(step.id, keptDetails(draft.details));
+      const next = [...steps, step];
+      for (const dropped of next.splice(0, next.length - MAX_STEPS_PER_BUDDY)) details.delete(dropped.id);
+      steps = Object.freeze(next);
+      return true;
+    },
+    details(stepId) {
+      return details.get(stepId) ?? null;
+    },
+  };
+}
+
+/** The id of the Subagent a finished Agent call launched, or null if the event isn't one. */
+function launchedSubagentId(payload: Record<string, unknown>): string | null {
+  if (payload.hook_event_name !== "PostToolUse" || !SUBAGENT_TOOLS.has(String(payload.tool_name))) return null;
+  const response = payload.tool_response;
+  return isRecord(response) && typeof response.agentId === "string" && response.agentId ? response.agentId : null;
+}
+
+/** The tools that launch a Subagent. Agent, or Task in older versions of Claude Code. */
+const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
+
+/** The Step an event describes, before it's given an id, or null if it describes none. */
+function describeStep(
+  payload: Record<string, unknown>,
+  subagent: Subagent | null,
+): { step: Omit<Step, "id" | "revision">; details: StepDetails } | null {
+  switch (payload.hook_event_name) {
+    case "PostToolUse":
+    case "PostToolUseFailure": {
+      const failed = payload.hook_event_name === "PostToolUseFailure";
+      const name = typeof payload.tool_name === "string" ? payload.tool_name : "";
+      return {
+        step: {
+          kind: "tool",
+          name,
+          summary: toolSummary(name, payload.tool_input, payload.cwd),
+          outcome: failed ? "failed" : "succeeded",
+          subagent,
+        },
+        details: {
+          input: payload.tool_input ?? null,
+          result: (failed ? payload.error : payload.tool_response) ?? null,
+        },
+      };
+    }
+    case "SubagentStart":
+    case "SubagentStop": {
+      if (!subagent) return null;
+      const start = payload.hook_event_name === "SubagentStart";
+      const message = start ? null : (payload.last_assistant_message ?? null);
+      return {
+        step: {
+          kind: start ? "subagent-start" : "subagent-stop",
+          name: subagent.type,
+          summary: typeof message === "string" ? oneLine(message) : "",
+          outcome: "succeeded",
+          subagent,
+        },
+        details: { input: null, result: message },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** The input field each tool's summary comes from. Other tools use the first text in their input. */
+const SUMMARY_FIELD: ReadonlyMap<string, string> = new Map([
+  ["Bash", "command"],
+  ["PowerShell", "command"],
+  ["Grep", "pattern"],
+  ["Glob", "pattern"],
+  ["Agent", "description"],
+  ["Task", "description"],
+  ["Skill", "skill"],
+  ["WebFetch", "url"],
+  ["WebSearch", "query"],
+]);
+
+/** Tools whose summary is a file path, shown relative to the Session's folder when inside it. */
+const PATH_FIELD: ReadonlyMap<string, string> = new Map([
+  ["Read", "file_path"],
+  ["Write", "file_path"],
+  ["Edit", "file_path"],
+  ["MultiEdit", "file_path"],
+  ["NotebookEdit", "notebook_path"],
+]);
+
+/** The one-line summary of a tool call, such as its command or file path. Empty if nothing fits. */
+function toolSummary(toolName: string, toolInput: unknown, cwd: unknown): string {
+  return oneLine(summarySource(toolName, isRecord(toolInput) ? toolInput : {}, cwd));
+}
+
+function summarySource(toolName: string, input: Record<string, unknown>, cwd: unknown): string {
+  const pathField = PATH_FIELD.get(toolName);
+  if (pathField) return typeof input[pathField] === "string" ? relativeTo(cwd, input[pathField]) : "";
+
+  const field = SUMMARY_FIELD.get(toolName);
+  if (field) return typeof input[field] === "string" ? input[field] : "";
+
+  if (toolName === "AskUserQuestion" && Array.isArray(input.questions)) {
+    const first: unknown = input.questions[0];
+    return isRecord(first) && typeof first.question === "string" ? first.question : "";
+  }
+
+  return Object.values(input).find((value): value is string => typeof value === "string") ?? "";
+}
+
+/** `filePath` relative to `cwd` if it's inside it, otherwise unchanged. Windows paths compare without case. */
+function relativeTo(cwd: unknown, filePath: string): string {
+  if (typeof cwd !== "string" || !cwd) return filePath;
+  const folder = cwd.replace(/[\\/]+$/, "");
+  const windows = /^[a-z]:/i.test(folder);
+  const head = filePath.slice(0, folder.length);
+  const sameFolder = windows ? head.toLowerCase() === folder.toLowerCase() : head === folder;
+  const separator = filePath[folder.length];
+  if (!sameFolder || (separator !== "/" && separator !== "\\")) return filePath;
+  return filePath.slice(folder.length + 1) || filePath;
+}
+
+/** Whitespace collapsed to single spaces, cut to SUMMARY_LENGTH characters. */
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(line);
+  if (chars.length <= SUMMARY_LENGTH) return line;
+  return chars.slice(0, SUMMARY_LENGTH - 1).join("").trimEnd() + "…";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Text in a Step's details longer than twice this keeps only this much of its start and of its end.
+ * The overlay is for a quick look: the start shows what a command or file begins with, the end
+ * shows how output finished (test summaries, the final error). The whole text is in VS Code.
+ */
+const DETAIL_TEXT_KEPT_EACH_END = 5000;
+
+/** Values nested deeper than this in a Step's details are replaced, so walking them stays bounded. */
+const MAX_DETAIL_DEPTH = 100;
+
+const TOO_DEEP = "… nested too deeply to show …";
+
+/** What the core keeps of a Step's details: long text shortened, very deep nesting cut off. */
+function keptDetails({ input, result }: StepDetails): StepDetails {
+  return { input: keptValue(input, 0), result: keptValue(result, 0) };
+}
+
+function keptValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return keptText(value);
+  if (typeof value !== "object" || value === null) return value;
+  if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;
+  if (Array.isArray(value)) return value.map((item) => keptValue(item, depth + 1));
+  // Object.fromEntries defines own properties, so a "__proto__" key from JSON stays a plain key.
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, keptValue(item, depth + 1)]));
+}
+
+/**
+ * `text` unchanged if it's short, otherwise its start and end with a note of what was left out
+ * between. Each cut falls at a line break if one is near, so lines stay whole.
+ */
+function keptText(text: string): string {
+  const keep = DETAIL_TEXT_KEPT_EACH_END;
+  if (text.length <= 2 * keep) return text;
+
+  const lastBreak = text.lastIndexOf("\n", keep - 1);
+  let headEnd = lastBreak >= keep / 2 ? lastBreak : keep;
+  if (headEnd === keep && isHighSurrogate(text.charCodeAt(headEnd - 1))) headEnd--;
+
+  const tailFrom = text.length - keep;
+  const firstBreak = text.indexOf("\n", tailFrom);
+  let tailStart = firstBreak !== -1 && firstBreak < tailFrom + keep / 2 ? firstBreak + 1 : tailFrom;
+  if (tailStart === tailFrom && isLowSurrogate(text.charCodeAt(tailStart))) tailStart++;
+
+  const omitted = (tailStart - headEnd).toLocaleString("en-US");
+  return `${text.slice(0, headEnd)}\n… ${omitted} characters not shown …\n${text.slice(tailStart)}`;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
