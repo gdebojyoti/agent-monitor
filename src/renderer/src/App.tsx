@@ -44,7 +44,7 @@ function BuddyCard({ buddy }: { buddy: Buddy }) {
   const { label, colour, state } = buddy;
   return (
     <li className={`buddy buddy--${state}`} style={{ "--buddy-colour": colour } as React.CSSProperties}>
-      <span className="buddy__avatar" aria-hidden="true">
+      <span className="buddy__initial" aria-hidden="true">
         {label.folder.slice(0, 1).toUpperCase() || "?"}
       </span>
       <span className="buddy__label">

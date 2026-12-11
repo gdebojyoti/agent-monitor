@@ -60,7 +60,7 @@ function createOverlayWindow(core: OverlayCore) {
   window.once("ready-to-show", () => window.showInactive());
 
   const unsubscribe = core.subscribe((snapshot) => {
-    if (!window.isDestroyed()) window.webContents.send(IPC.buddies, snapshot);
+    if (!window.isDestroyed()) window.webContents.send(IPC.buddiesChanged, snapshot);
   });
   window.on("closed", () => {
     unsubscribe();

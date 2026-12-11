@@ -7,7 +7,7 @@ The overlay learns about Sessions from Claude Code hooks, which post each event 
 ## Requirements
 
 - Windows 11 and Node 24.
-- The Claude Code extension for VS Code (or the `claude` CLI).
+- The Claude Code extension for VS Code.
 
 ## Setup
 

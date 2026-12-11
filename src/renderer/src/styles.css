@@ -39,7 +39,7 @@ body {
   transition: opacity 200ms ease-out;
 }
 
-.buddy__avatar {
+.buddy__initial {
   display: grid;
   place-items: center;
   width: 26px;

@@ -5,7 +5,7 @@ export const IPC = {
   /** renderer → main (invoke): the current Buddy snapshot. */
   getBuddies: "buddies:get",
   /** main → renderer: a new Buddy snapshot after every change. */
-  buddies: "buddies:snapshot",
+  buddiesChanged: "buddies:changed",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
 } as const;

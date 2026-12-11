@@ -6,9 +6,9 @@ const api: AgentMonitorApi = {
   getBuddies: () => ipcRenderer.invoke(IPC.getBuddies) as Promise<BuddySnapshot>,
   onBuddies(listener) {
     const handler = (_event: IpcRendererEvent, snapshot: BuddySnapshot) => listener(snapshot);
-    ipcRenderer.on(IPC.buddies, handler);
+    ipcRenderer.on(IPC.buddiesChanged, handler);
     return () => {
-      ipcRenderer.off(IPC.buddies, handler);
+      ipcRenderer.off(IPC.buddiesChanged, handler);
     };
   },
   setContentHeight: (height) => ipcRenderer.send(IPC.contentHeight, height),

@@ -39,10 +39,19 @@ const STATE_AFTER: Partial<Record<string, SessionState>> = {
  */
 const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
 
+/**
+ * SessionStart sources that begin a Session with no prompts yet. A Session
+ * first seen on any other SessionStart (resume, compact) or event is partway
+ * through, so its first prompt can't be known.
+ */
+const FRESH_SESSION_SOURCES = new Set(["startup", "clear"]);
+
 interface SessionRecord {
   buddy: Buddy;
-  /** True until the first prompt with text of its own, for Sessions seen from SessionStart. */
+  /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
+  /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been. */
+  runningSubagents: Set<string>;
 }
 
 export interface OverlayCoreOptions {
@@ -92,7 +101,12 @@ export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
 
   function handleEvent(payload: HookPayload) {
     const { session_id: sessionId, hook_event_name: event } = payload;
+    const agentId = typeof payload.agent_id === "string" ? payload.agent_id : null;
     let session = sessions.get(sessionId);
+
+    // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
+    if (event === "SubagentStop" && !(agentId && session?.runningSubagents.delete(agentId))) return;
+
     if (!session) {
       session = {
         buddy: {
@@ -101,11 +115,12 @@ export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
           colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
           state: STATE_WHEN_FIRST_SEEN_MIDWAY,
         },
-        // Only a Session seen from its start can know which prompt is its first.
-        awaitingFirstPrompt: event === "SessionStart",
+        awaitingFirstPrompt: event === "SessionStart" && FRESH_SESSION_SOURCES.has(String(payload.source)),
+        runningSubagents: new Set(),
       };
       sessions.set(sessionId, session);
     }
+    if (event === "SubagentStart" && agentId) session.runningSubagents.add(agentId);
 
     let buddy = session.buddy;
     if (event === "UserPromptSubmit" && session.awaitingFirstPrompt) {

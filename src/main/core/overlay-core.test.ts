@@ -79,7 +79,10 @@ describe("overlay core", () => {
     .filter((f) => f.endsWith(".json"))
     .map((f) => f.replace(/\.json$/, ""));
 
-  it.each(allFixtures)("creates a Buddy for an unknown Session on %s", async (name) => {
+  // A SubagentStop for an unknown Session can't have had its SubagentStart seen, so it's ignored (below).
+  const fixturesThatCreateABuddy = allFixtures.filter((name) => !name.startsWith("SubagentStop"));
+
+  it.each(fixturesThatCreateABuddy)("creates a Buddy for an unknown Session on %s", async (name) => {
     await post(fixture(name, { session_id: "unknown-session" }));
 
     expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["unknown-session"]);
@@ -90,6 +93,37 @@ describe("overlay core", () => {
     await post(fixture("PostToolUseFailure-Bash", { session_id: "two" }));
 
     expect(core.getBuddies().map((b) => b.state)).toEqual(["working", "working"]);
+  });
+
+  describe("Subagents", () => {
+    const session = { session_id: "parent" };
+
+    it("ignores the SubagentStop that follows every Stop, which has no SubagentStart", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("Stop", session));
+      const res = await post(fixture("SubagentStop", session));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+    });
+
+    it("creates no Buddy for a SubagentStop whose SubagentStart wasn't seen", async () => {
+      await post(fixture("SubagentStop", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies()).toEqual([]);
+    });
+
+    it("keeps a Subagent's events on its parent Session's Buddy", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-PowerShell-subagent", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
+    });
   });
 
   it("keeps one Buddy per Session, in the order Sessions were first seen", async () => {
@@ -139,6 +173,23 @@ describe("overlay core", () => {
 
       expect(label()?.prompt).toBe("rename a to b");
     });
+
+    it("adds the first prompt of a Session started by /clear", async () => {
+      await post(fixture("SessionStart-clear", session));
+      await prompt("start again");
+
+      expect(label()?.prompt).toBe("start again");
+    });
+
+    it.each(["resume", "compact"])(
+      "shows the folder name only for a Buddy first seen on a %s SessionStart",
+      async (source) => {
+        await post(fixture("SessionStart-resume", { ...session, source }));
+        await prompt("a prompt after earlier ones");
+
+        expect(label()?.prompt).toBeNull();
+      },
+    );
 
     it("shows the folder name only for a Buddy first seen partway through its Session", async () => {
       await prompt("not known to be the first prompt");
