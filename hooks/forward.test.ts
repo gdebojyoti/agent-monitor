@@ -1,0 +1,122 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createOverlayCore, type OverlayCore } from "../src/main/core/overlay-core";
+
+const SECRET = "test-secret";
+const script = path.resolve(__dirname, "forward.mjs");
+const fixture = (name: string) =>
+  fs.readFileSync(path.resolve(__dirname, "../test/fixtures/hooks", `${name}.json`), "utf8");
+
+/** Runs the hook script as Claude Code would: the payload on stdin, settings in the environment. */
+function runHook(stdin: string, env: Record<string, string | undefined>) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [script], {
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, ...env },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(stdin);
+  });
+}
+
+/** A port nothing is listening on. */
+async function closedPort() {
+  const server = http.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+describe("hook forwarding script", () => {
+  let core: OverlayCore;
+  let port: number;
+
+  beforeEach(async () => {
+    core = createOverlayCore({ secret: SECRET });
+    port = await core.listen(0);
+  });
+
+  afterEach(() => core.close());
+
+  it("forwards SessionStart to the overlay, prints nothing and exits 0", async () => {
+    const result = await runHook(fixture("SessionStart-startup"), {
+      AGENT_MONITOR_SECRET: SECRET,
+      AGENT_MONITOR_PORT: String(port),
+    });
+
+    expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+      ["95364cf8-80ba-42fc-84ba-670d5c5be3f3", "idle"],
+    ]);
+  });
+
+  it("prints nothing and exits 0 when the overlay rejects the secret", async () => {
+    const result = await runHook(fixture("SessionStart-startup"), {
+      AGENT_MONITOR_SECRET: "wrong",
+      AGENT_MONITOR_PORT: String(port),
+    });
+
+    expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(core.getBuddies()).toEqual([]);
+  });
+
+  it("prints nothing and exits 0 when the overlay isn't running", async () => {
+    const result = await runHook(fixture("SessionStart-startup"), {
+      AGENT_MONITOR_SECRET: SECRET,
+      AGENT_MONITOR_PORT: String(await closedPort()),
+    });
+
+    expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  it.each([
+    ["no secret is set", { AGENT_MONITOR_SECRET: undefined }],
+    ["the port isn't a number", { AGENT_MONITOR_PORT: "not-a-port" }],
+  ])("prints nothing and exits 0 when %s", async (_, env) => {
+    const result = await runHook(fixture("SessionStart-startup"), {
+      AGENT_MONITOR_SECRET: SECRET,
+      AGENT_MONITOR_PORT: String(port),
+      ...env,
+    });
+
+    expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect(core.getBuddies()).toEqual([]);
+  });
+
+  it("prints nothing and exits 0 when stdin isn't a hook payload", async () => {
+    const result = await runHook("not json", { AGENT_MONITOR_SECRET: SECRET, AGENT_MONITOR_PORT: String(port) });
+
+    expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+  });
+
+  it("prints the overlay's answer when it sends one", async () => {
+    // The overlay core sends no answers yet (Holds come in #5 and #6), so a stand-in plays the overlay.
+    const answer = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+    const standIn = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(answer);
+      });
+    });
+    await new Promise<void>((resolve) => standIn.listen(0, "127.0.0.1", resolve));
+    try {
+      const result = await runHook(fixture("PermissionRequest-Bash-suggestions"), {
+        AGENT_MONITOR_SECRET: SECRET,
+        AGENT_MONITOR_PORT: String((standIn.address() as AddressInfo).port),
+      });
+
+      expect(result).toEqual({ code: 0, stdout: answer, stderr: "" });
+    } finally {
+      await new Promise((resolve) => standIn.close(resolve));
+    }
+  });
+});

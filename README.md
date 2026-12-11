@@ -6,7 +6,8 @@ The overlay learns about Sessions from Claude Code hooks, which post each event 
 
 ## Requirements
 
-- Windows 11 and Node 24.
+- Windows 11.
+- Node 24, on the `PATH` that VS Code sees. Claude Code runs the overlay's SessionStart hook with `node`.
 - The Claude Code extension for VS Code.
 
 ## Setup
@@ -25,11 +26,13 @@ Then **quit and restart VS Code** completely (all windows), and open a new termi
 
 ### 2. Optional: change the port
 
-The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them.
+The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them. The SessionStart hook reads `AGENT_MONITOR_PORT` itself.
 
 ### 3. Add the hooks to your user-level Claude Code settings
 
 Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it, keeping any hooks you already have. User-level settings apply to every project. The overlay never edits this file for you.
+
+In the SessionStart hook, replace `C:\\path\\to\\agent-monitor` with where this repo is on your machine. In JSON, each backslash is written twice. To print the path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`.
 
 ```json
 {
@@ -38,11 +41,10 @@ Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it,
       {
         "hooks": [
           {
-            "type": "http",
-            "url": "http://127.0.0.1:47820/hooks/SessionStart",
-            "timeout": 10,
-            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
-            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+            "type": "command",
+            "command": "node",
+            "args": ["C:\\path\\to\\agent-monitor\\hooks\\forward.mjs"],
+            "timeout": 5
           }
         ]
       }
@@ -90,7 +92,8 @@ Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it,
 }
 ```
 
-- `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
+- **SessionStart is a `command` hook.** Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code runs [hooks/forward.mjs](hooks/forward.mjs), which posts the event to the overlay. It reads the secret and port from its own environment. It prints nothing and exits 0 if the overlay isn't running, so your Session isn't held up. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
+- **The other events are `http` hooks.** `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
 - These events only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
 - Hooks are read when a Session starts, so start **new** Sessions after changing them.
 
@@ -113,7 +116,7 @@ If the overlay can't start, it shows a message saying why. The usual causes are 
 |---|---|
 | `npm run dev` | Run the overlay with hot reload. |
 | `npm run typecheck` | Typecheck the main-process and renderer code. |
-| `npm test` | Run the overlay core's tests (Vitest). |
+| `npm test` | Run the tests for the overlay core and the hook script (Vitest). |
 | `npm run test:experiment` | Run the tests for the hook experiment tooling in `experiment/`. |
 
 The code is laid out as follows:
@@ -123,3 +126,4 @@ The code is laid out as follows:
 - `src/preload/` exposes that IPC to the renderer as `window.agentMonitor`.
 - `src/renderer/` is the React UI.
 - `src/shared/` holds the types that the main process and the renderer share.
+- `hooks/forward.mjs` is the **hook script** that Claude Code runs for SessionStart. It's plain Node with no dependencies, run from the repo rather than built. Its tests run it as a child process against the real server and against a closed port.
