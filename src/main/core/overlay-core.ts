@@ -25,7 +25,7 @@ export const SECRET_HEADER = "x-agent-monitor-secret";
  * throughout, so this is how long the overlay's buttons stay live. The README's PermissionRequest
  * hook `timeout` is this plus 10 seconds (ADR 0002): change both together.
  */
-const PERMISSION_HOLD_MS = 20_000;
+export const PERMISSION_HOLD_MS = 50_000;
 
 /** Buddy colours, handed out in turn as Sessions are first seen. */
 export const BUDDY_PALETTE: readonly string[] = [

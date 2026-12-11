@@ -6,6 +6,7 @@ import type { BuddySnapshot } from "../../shared/buddy";
 import {
   BUDDY_PALETTE,
   createOverlayCore,
+  PERMISSION_HOLD_MS,
   SECRET_HEADER,
   type DebugEntry,
   type OverlayCore,
@@ -767,7 +768,8 @@ describe("overlay core", () => {
       it("Holds parallel prompts within a Session independently, each with its own timer", async () => {
         await post(fixture("UserPromptSubmit", session));
         const first = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(5_000);
+        // The second and third prompts arrive a quarter of the Hold after the first.
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 4);
         const second = await hold(fixture("PermissionRequest-Bash-suggestions", session));
         const third = await hold(fixture("PermissionRequest-Grep-suggestions", session));
         const [, bash, grep] = holds();
@@ -777,7 +779,8 @@ describe("overlay core", () => {
         expect(holds().map((h) => h.toolName)).toEqual(["PowerShell", "Bash"]);
         expect(buddy()?.state).toBe("needs-you");
 
-        await vi.advanceTimersByTimeAsync(15_000);
+        // The first prompt's Hold ends; the second still has a quarter of its own left.
+        await vi.advanceTimersByTimeAsync((PERMISSION_HOLD_MS * 3) / 4);
         expect(await first.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => [h.toolName, h.status])).toEqual([
           ["PowerShell", "fallen-through"],
@@ -792,14 +795,14 @@ describe("overlay core", () => {
 
       it("Holds prompts from different Sessions independently", async () => {
         const mine = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
         const theirs = await hold(fixture("PermissionRequest-PowerShell-suggestions", { session_id: "other" }));
 
         await post(fixture("PostToolUse-PowerShell", { session_id: "other" }));
         expect(await theirs.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => h.status)).toEqual(["held"]);
 
-        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
         expect(await mine.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
         expect(holds("other")).toEqual([]);
@@ -882,12 +885,12 @@ describe("overlay core", () => {
       beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
       afterEach(() => void vi.useRealTimers());
 
-      it("Falls through after 20 seconds: an empty 200, and the Buddy stays Needs you with no buttons", async () => {
+      it("Falls through when the Hold ends: an empty 200, and the Buddy stays Needs you with no buttons", async () => {
         await post(fixture("UserPromptSubmit", session));
         const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
         const [held] = holds();
 
-        await vi.advanceTimersByTimeAsync(19_999);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS - 1);
         expect(holds().map((h) => h.status)).toEqual(["held"]);
 
         await vi.advanceTimersByTimeAsync(1);
@@ -901,7 +904,7 @@ describe("overlay core", () => {
       it("clears a fallen-through prompt when its tool call finishes after Allow in VS Code", async () => {
         await post(fixture("UserPromptSubmit", session));
         await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
 
         await post(fixture("PostToolUse-PowerShell", session));
 
@@ -916,7 +919,7 @@ describe("overlay core", () => {
         // Deny in VS Code sends no event at all, so the Session moving on is the first sign of it.
         await post(fixture("UserPromptSubmit", session));
         await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
         await post(fixture("Stop", session));
         expect(buddy()?.state).toBe("needs-you");
 

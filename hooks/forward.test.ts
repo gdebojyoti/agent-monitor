@@ -4,7 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createOverlayCore, type OverlayCore } from "../src/main/core/overlay-core";
+import { createOverlayCore, PERMISSION_HOLD_MS, type OverlayCore } from "../src/main/core/overlay-core";
 
 const SECRET = "test-secret";
 const script = path.resolve(__dirname, "forward.mjs");
@@ -130,7 +130,7 @@ describe("hook forwarding script", () => {
         const shown = holdShown();
         const result = runHook(fixture("PermissionRequest-Bash-suggestions"), env());
         await shown;
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
 
         expect(await result).toEqual({ code: 0, stdout: "", stderr: "" });
         expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
