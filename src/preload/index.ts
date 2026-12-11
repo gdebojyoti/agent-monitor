@@ -13,6 +13,8 @@ const api: AgentMonitorApi = {
   },
   getStepDetails: (sessionId, stepId) =>
     ipcRenderer.invoke(IPC.getStepDetails, sessionId, stepId) as Promise<StepDetails | null>,
+  answerPermission: (holdId, answer) =>
+    ipcRenderer.invoke(IPC.answerPermission, holdId, answer) as Promise<boolean>,
   setContentHeight: (height) => ipcRenderer.send(IPC.contentHeight, height),
 };
 

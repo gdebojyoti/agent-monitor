@@ -147,7 +147,7 @@ const PATH_FIELD: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** The one-line summary of a tool call, such as its command or file path. Empty if nothing fits. */
-function toolSummary(toolName: string, toolInput: unknown, cwd: unknown): string {
+export function toolSummary(toolName: string, toolInput: unknown, cwd: unknown): string {
   return oneLine(summarySource(toolName, isRecord(toolInput) ? toolInput : {}, cwd));
 }
 
@@ -207,7 +207,8 @@ function keptDetails({ input, result }: StepDetails): StepDetails {
   return { input: keptValue(input, 0), result: keptValue(result, 0) };
 }
 
-function keptValue(value: unknown, depth: number): unknown {
+/** A value as the core keeps it for showing: long text shortened, very deep nesting cut off. */
+export function keptValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string") return keptText(value);
   if (typeof value !== "object" || value === null) return value;
   if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;

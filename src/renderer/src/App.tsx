@@ -1,5 +1,14 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Buddy, BuddySnapshot, SessionState, Step, StepDetails } from "../../shared/buddy";
+import {
+  PERMISSION_ANSWERS,
+  type Buddy,
+  type BuddySnapshot,
+  type PermissionAnswer,
+  type PermissionHold,
+  type SessionState,
+  type Step,
+  type StepDetails,
+} from "../../shared/buddy";
 
 const STATE_TEXT: Record<SessionState, string> = {
   working: "Working",
@@ -275,8 +284,91 @@ function StepList({ buddy }: { buddy: Buddy }) {
   );
 }
 
+const ANSWER_TEXT: Record<PermissionAnswer, string> = {
+  allow: "Allow",
+  "always-allow": "Always allow",
+  deny: "Deny",
+};
+
+/**
+ * A permission prompt on its Buddy. While it's held, the user can answer it here. Once it has
+ * fallen through, only VS Code can, and it stays until the Session moves on.
+ */
+function PermissionPrompt({ hold }: { hold: PermissionHold }) {
+  const [sending, setSending] = useState(false);
+  const answer = (choice: PermissionAnswer) => {
+    setSending(true);
+    // If the Hold ended meanwhile, the next snapshot replaces or removes this prompt.
+    window.agentMonitor.answerPermission(hold.id, choice).then(
+      () => setSending(false),
+      (error: unknown) => {
+        console.error("Agent Monitor: couldn't send a permission answer", error);
+        setSending(false);
+      },
+    );
+  };
+  const answers = PERMISSION_ANSWERS.filter((choice) => choice !== "always-allow" || hold.alwaysAllow.length > 0);
+  const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
+  const tool = hold.toolName || "a tool";
+
+  return (
+    <section className={`hold hold--${hold.status}`} aria-label={`Permission for ${tool}`}>
+      <p className="hold__ask">
+        {asker} wants to use <strong>{tool}</strong>
+      </p>
+      {hold.summary && <p className="hold__summary">{hold.summary}</p>}
+      {hold.cwd && (
+        <p className="hold__cwd" title={hold.cwd}>
+          in {hold.cwd}
+        </p>
+      )}
+      <details className="hold__input">
+        <summary>Input</summary>
+        <StepDetailsBoundary>
+          <div className="step-details">
+            <DetailValue value={hold.input} />
+          </div>
+        </StepDetailsBoundary>
+      </details>
+      {hold.inputShortened && (
+        <p className="hold__warning">Part of the input isn't shown here. Allow approves all of it: check it in VS Code.</p>
+      )}
+      {hold.status === "held" ? (
+        <>
+          <div className="hold__answers">
+            {answers.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                className={`hold__answer hold__answer--${choice}`}
+                disabled={sending}
+                onClick={() => answer(choice)}
+              >
+                {ANSWER_TEXT[choice]}
+              </button>
+            ))}
+          </div>
+          {hold.alwaysAllow.length > 0 && (
+            // A suggested rule can be wider than this one call, so say what Always allow agrees to.
+            <div className="hold__always-allow">
+              <p>Always allow also:</p>
+              <ul>
+                {hold.alwaysAllow.map((change, i) => (
+                  <li key={i}>{change}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="hold__fallen-through">Answer in VS Code</p>
+      )}
+    </section>
+  );
+}
+
 function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onToggle: () => void }) {
-  const { label, colour, state } = buddy;
+  const { label, colour, state, holds } = buddy;
   return (
     <li className={`buddy buddy--${state}`} style={{ "--buddy-colour": colour } as React.CSSProperties}>
       <button type="button" className="buddy__header" aria-expanded={open} onClick={onToggle}>
@@ -289,6 +381,9 @@ function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onT
         </span>
         <span className="buddy__state">{STATE_TEXT[state]}</span>
       </button>
+      {holds.map((hold) => (
+        <PermissionPrompt key={hold.id} hold={hold} />
+      ))}
       {open && <StepList buddy={buddy} />}
     </li>
   );

@@ -2,7 +2,7 @@
 //
 // Claude Code runs this as a `command` hook in exec form (`node <this file>`)
 // for the events that can't use an `http` hook: SessionStart, which supports
-// only command hooks, and later the events that Hold (ADR 0002). It posts the
+// only command hooks, and the events that Hold (ADR 0002). It posts the
 // payload from stdin to the overlay with the shared secret and waits. For the
 // events that Hold (PermissionRequest, PreToolUse) it prints the overlay's
 // answer; for every other event it prints nothing.

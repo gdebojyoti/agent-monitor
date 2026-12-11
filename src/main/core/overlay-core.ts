@@ -6,11 +6,27 @@
 import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Buddy, BuddySnapshot, SessionState, StepDetails, Subagent } from "../../shared/buddy";
+import type {
+  Buddy,
+  BuddySnapshot,
+  PermissionAnswer,
+  PermissionHold,
+  SessionState,
+  StepDetails,
+  Subagent,
+} from "../../shared/buddy";
 import { folderName, promptSnippet } from "./label";
-import { createStepLog, type StepLog } from "./steps";
+import { describePermissionUpdates } from "./permission-updates";
+import { createStepLog, keptValue, toolSummary, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
+
+/**
+ * How long a permission prompt is Held before it Falls through. VS Code shows its own prompt
+ * throughout, so this is how long the overlay's buttons stay live. The README's PermissionRequest
+ * hook `timeout` is this plus 10 seconds (ADR 0002): change both together.
+ */
+export const PERMISSION_HOLD_MS = 50_000;
 
 /** Buddy colours, handed out in turn as Sessions are first seen. */
 export const BUDDY_PALETTE: readonly string[] = [
@@ -50,8 +66,26 @@ const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
  */
 const FRESH_SESSION_SOURCES = new Set(["startup", "clear"]);
 
+/** A permission prompt the core is Holding, or that has fallen through to VS Code. */
+interface HoldRecord {
+  hold: PermissionHold;
+  session: SessionRecord;
+  /** The tool input exactly as sent, to recognise the tool call's PostToolUse by. */
+  toolInput: unknown;
+  /** The request's `permission_suggestions`, which Always allow passes back. */
+  suggestions: unknown[];
+  /** Answers the hook's request. Null once it has been answered. */
+  respond: ((body: string) => void) | null;
+  /** Ends the Hold when it expires. */
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 interface SessionRecord {
   buddy: Buddy;
+  /** The state the Session's events set. The Buddy shows Needs you instead while it has Holds. */
+  eventState: SessionState;
+  /** Permission prompts waiting on the user, oldest first. */
+  holds: HoldRecord[];
   /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
   /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been, by id. */
@@ -89,6 +123,13 @@ export interface OverlayCore {
    * Null if the Session or the Step isn't known, or the Step was dropped to keep the Buddy's last 200.
    */
   getStepDetails(sessionId: string, stepId: number): StepDetails | null;
+  /**
+   * Answers a held permission prompt. The Buddy goes back to Working, or to Idle after Deny, which
+   * ends Claude's turn as No does in VS Code (unless other prompts still wait). Returns false, changing
+   * nothing, if the Hold isn't held any more (answered, fallen through or cleared), or for Always
+   * allow on a Hold that can't offer it.
+   */
+  answerPermission(holdId: number, answer: PermissionAnswer): boolean;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
   subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
 }
@@ -115,7 +156,41 @@ function parsePayload(raw: string): HookPayload | null {
 
 function freezeBuddy(buddy: Buddy): Buddy {
   Object.freeze(buddy.label);
+  Object.freeze(buddy.holds);
   return Object.freeze(buddy);
+}
+
+/** Past this depth, two tool inputs are taken to differ, so comparing them stays bounded. */
+const MAX_COMPARE_DEPTH = 100;
+
+/** Whether two values parsed from JSON are the same, whatever order their objects' fields come in. */
+function sameJson(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (depth >= MAX_COMPARE_DEPTH || Array.isArray(a) !== Array.isArray(b)) return false;
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const keys = Object.keys(aRecord);
+  if (keys.length !== Object.keys(bRecord).length) return false;
+  return keys.every((key) => Object.hasOwn(bRecord, key) && sameJson(aRecord[key], bRecord[key], depth + 1));
+}
+
+/** The response that gives no decision, so Claude Code carries on as if the overlay weren't there. */
+const NO_DECISION = "";
+
+const DENIED_MESSAGE = "The user denied this in Agent Monitor.";
+
+/** The PermissionRequest hook output for the user's answer. */
+function permissionDecision(answer: PermissionAnswer, suggestions: unknown[]): string {
+  const decision = {
+    allow: { behavior: "allow" },
+    // Like No in VS Code, Deny ends Claude's turn. The message tells Claude that the user said no,
+    // so it doesn't take the denial for a fault in the hook.
+    deny: { behavior: "deny", message: DENIED_MESSAGE, interrupt: true },
+    // Claude Code takes its own suggestions back as updatedPermissions unchanged.
+    "always-allow": { behavior: "allow", updatedPermissions: suggestions },
+  }[answer];
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
 }
 
 /** What the debug log says about an event. Never includes the prompt or tool data. */
@@ -133,19 +208,26 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
   let sessionsSeen = 0;
   let snapshot: BuddySnapshot = Object.freeze([]);
 
-  /** Applies an event to its Session's Buddy. Returns the Buddy's state after it, or "ignored". */
-  function handleEvent(payload: HookPayload): DebugEntry["outcome"] {
+  let holdsMade = 0;
+
+  /**
+   * Applies an event to its Session's Buddy. Returns the Buddy's state after it, or "ignored", and
+   * the Hold the event started, if it Holds. That Hold's request is answered when the Hold ends;
+   * any other gets an immediate empty 200.
+   */
+  function handleEvent(payload: HookPayload): { outcome: DebugEntry["outcome"]; hold: HoldRecord | null } {
     const { session_id: sessionId, hook_event_name: event } = payload;
     // Events from a Subagent carry its `agent_id`, and belong to its parent Session's Buddy.
     const subagentId = typeof payload.agent_id === "string" && payload.agent_id !== "" ? payload.agent_id : null;
     let session = sessions.get(sessionId);
     const runningSubagent = subagentId ? session?.runningSubagents.get(subagentId) : undefined;
 
+    const ignored = { outcome: "ignored", hold: null } as const;
     // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
-    if (event === "SubagentStop" && !runningSubagent) return "ignored";
+    if (event === "SubagentStop" && !runningSubagent) return ignored;
     // A Session first seen as it ends will never do anything, so its Buddy would only be clutter.
     // The VS Code extension sends this for a Session that was opened but never prompted.
-    if (event === "SessionEnd" && !session) return "ignored";
+    if (event === "SessionEnd" && !session) return ignored;
 
     if (!session) {
       session = {
@@ -155,7 +237,10 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
           colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
           state: STATE_WHEN_FIRST_SEEN_MIDWAY,
           steps: [],
+          holds: [],
         },
+        eventState: STATE_WHEN_FIRST_SEEN_MIDWAY,
+        holds: [],
         awaitingFirstPrompt:
           event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
         runningSubagents: new Map(),
@@ -178,16 +263,131 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       }
     }
     if (session.steps.record(payload, subagent)) buddy = { ...buddy, steps: session.steps.steps };
+    session.buddy = buddy;
     const state = STATE_AFTER.get(event);
-    if (state) buddy = { ...buddy, state };
-    session.buddy = freezeBuddy(buddy);
+    if (state) session.eventState = state;
 
+    // A finished tool call ends its Hold: it was answered in VS Code, during the Hold or after it.
+    // A PermissionRequest has no tool_use_id, so the tool call is recognised by who asked (the
+    // Session itself or one of its Subagents), the tool's name and its input.
+    if (event === "PostToolUse" || event === "PostToolUseFailure") {
+      const answered = session.holds.find(
+        (h) =>
+          (h.hold.subagent?.id ?? null) === subagentId &&
+          h.hold.toolName === payload.tool_name &&
+          sameJson(h.toolInput, payload.tool_input),
+      );
+      if (answered) endHold(answered, NO_DECISION);
+    }
+    // Deny in VS Code sends no event, so a prompt can only be known to be over once the Session
+    // moves on.
+    if (event === "UserPromptSubmit" || event === "SessionEnd") {
+      for (const record of session.holds) endHold(record, NO_DECISION);
+    }
+
+    let hold: HoldRecord | null = null;
+    // Claude Code asks permission for AskUserQuestion right after its PreToolUse. The question is
+    // to be Held on that PreToolUse (#6), so Holding it here as well would ask it twice.
+    if (event === "PermissionRequest" && payload.tool_name !== "AskUserQuestion") {
+      hold = newHold(session, payload, subagent);
+      session.holds.push(hold);
+      holdsById.set(hold.hold.id, hold);
+    }
+
+    refreshBuddy(session);
     publish();
-    return buddy.state;
+    return { outcome: session.buddy.state, hold };
+  }
+
+  /** Holds that haven't ended yet, held or fallen through, by id. */
+  const holdsById = new Map<number, HoldRecord>();
+
+  function newHold(session: SessionRecord, payload: HookPayload, subagent: Subagent | null): HoldRecord {
+    const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "";
+    const suggestions = Array.isArray(payload.permission_suggestions) ? payload.permission_suggestions : [];
+    const shownInput = keptValue(payload.tool_input ?? null);
+    return {
+      session,
+      suggestions,
+      hold: Object.freeze({
+        id: ++holdsMade,
+        toolName,
+        summary: toolSummary(toolName, payload.tool_input, payload.cwd),
+        cwd: typeof payload.cwd === "string" ? payload.cwd : "",
+        input: shownInput,
+        // Long text is cut and deep nesting replaced; either way it no longer equals what was sent.
+        inputShortened: !sameJson(shownInput, payload.tool_input ?? null),
+        alwaysAllow: Object.freeze(describePermissionUpdates(suggestions)),
+        status: "held",
+        subagent,
+      }),
+      toolInput: payload.tool_input,
+      respond: null,
+      timer: null,
+    };
+  }
+
+  /** Starts Holding: `respond` answers the hook's request, now or when the Hold ends. */
+  function startHolding(record: HoldRecord, respond: (body: string) => void) {
+    record.respond = respond;
+    record.timer = setTimeout(() => fallThrough(record), PERMISSION_HOLD_MS);
+  }
+
+  /**
+   * Stops Holding without a decision, so VS Code's own prompt is the only one left. The Buddy
+   * keeps the prompt, without buttons, until the Session moves on.
+   */
+  function fallThrough(record: HoldRecord) {
+    if (!record.respond) return;
+    answerRequest(record, NO_DECISION);
+    record.hold = Object.freeze({ ...record.hold, status: "fallen-through" });
+    refreshBuddy(record.session);
+    publish();
+  }
+
+  /** Answers the hook's request with `body`, if it's still open. */
+  function answerRequest(record: HoldRecord, body: string) {
+    if (record.timer) clearTimeout(record.timer);
+    record.timer = null;
+    const respond = record.respond;
+    record.respond = null;
+    respond?.(body);
+  }
+
+  /** Removes a Hold from its Buddy, answering its request with `body` if it's still open. */
+  function endHold(record: HoldRecord, body: string) {
+    holdsById.delete(record.hold.id);
+    const { session } = record;
+    session.holds = session.holds.filter((h) => h !== record);
+    answerRequest(record, body);
+  }
+
+  function answerPermission(holdId: number, answer: PermissionAnswer): boolean {
+    const record = holdsById.get(holdId);
+    if (!record || !record.respond) return false;
+    if (answer === "always-allow" && record.suggestions.length === 0) return false;
+    endHold(record, permissionDecision(answer, record.suggestions));
+    // Deny ends Claude's turn without a Stop, so nothing else would take the Buddy out of Working.
+    record.session.eventState = answer === "deny" ? "idle" : "working";
+    refreshBuddy(record.session);
+    publish();
+    return true;
+  }
+
+  /** Brings the Buddy's state and Holds up to date with the Session's. */
+  function refreshBuddy(session: SessionRecord) {
+    session.buddy = freezeBuddy({
+      ...session.buddy,
+      state: session.holds.length > 0 ? "needs-you" : session.eventState,
+      holds: session.holds.map((h) => h.hold),
+    });
   }
 
   function publish() {
-    snapshot = Object.freeze([...sessions.values()].map((s) => s.buddy));
+    const buddies = [...sessions.values()].map((s) => s.buddy);
+    // Buddies that need the user go first. The sort is stable, so each group keeps its order.
+    buddies.sort((a, b) => Number(b.state === "needs-you") - Number(a.state === "needs-you"));
+    snapshot = Object.freeze(buddies);
     for (const listener of listeners) {
       try {
         listener(snapshot);
@@ -207,9 +407,10 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
   }
 
   const server = http.createServer((req, res) => {
-    const reply = (status: number) => {
-      res.writeHead(status, { Connection: "close" });
-      res.end();
+    const reply = (status: number, body = "") => {
+      if (res.writableEnded || res.destroyed) return;
+      res.writeHead(status, body ? { Connection: "close", "Content-Type": "application/json" } : { Connection: "close" });
+      res.end(body);
     };
     if (!isAuthorised(req)) return reply(401);
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
@@ -231,17 +432,21 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     req.on("end", () => {
       const payload = parsePayload(Buffer.concat(chunks).toString("utf8"));
       if (!payload) return reply(400);
-      let outcome: DebugEntry["outcome"];
+      let result: ReturnType<typeof handleEvent>;
       try {
-        outcome = handleEvent(payload);
+        result = handleEvent(payload);
       } catch (error) {
         // An event that can't be applied fails only its own request, never the whole overlay.
         console.error("Agent Monitor: couldn't apply a hook event", error);
         return reply(500);
       }
-      debug?.(describeEvent(payload, outcome));
-      // Every event in this slice only reports, so it gets an immediate empty 200.
-      reply(200);
+      debug?.(describeEvent(payload, result.outcome));
+      if (!result.hold) return reply(200);
+      const record = result.hold;
+      startHolding(record, (body) => reply(200, body));
+      // If the hook stops waiting before the Hold ends (its own timeout, the backstop, ran out, say),
+      // the overlay's answer can't reach the Session any more. Only VS Code can answer now.
+      res.on("close", () => fallThrough(record));
     });
   });
 
@@ -253,6 +458,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       });
     },
     close() {
+      for (const record of holdsById.values()) if (record.timer) clearTimeout(record.timer);
       return new Promise((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();
@@ -264,6 +470,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     getStepDetails(sessionId, stepId) {
       return sessions.get(sessionId)?.steps.details(stepId) ?? null;
     },
+    answerPermission,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

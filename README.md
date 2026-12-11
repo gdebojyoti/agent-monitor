@@ -1,13 +1,13 @@
 # Agent Monitor
 
-A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Click a Buddy to see its Session's **Steps**: each tool call it made, one line each, in order. Click a Step to see its input and result. Text longer than 10,000 characters shows its first and last 5,000; the whole text is in the Session in VS Code. A **Subagent**'s work shows as Steps on its parent Session's Buddy. Each Buddy keeps its last 200 Steps. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
+A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Needs you**, **Idle** or **Ended**. When a Session asks permission to use a tool, its Buddy moves to the front, pulses, and shows the tool, its input and the folder it would run in, with **Allow** and **Deny** buttons, plus **Always allow** when Claude Code suggests a rule. The prompt lists each rule Always allow would add and where it goes, since a suggested rule can be wider than the one call. If the input is too long to show whole, the prompt says so: Allow approves all of it, so check it in VS Code. Deny stops Claude's turn, as No does in VS Code, and tells Claude you denied it. VS Code shows its own prompt at the same time, and whichever you answer first wins. The overlay **Holds** the request for 50 seconds; after that it **Falls through**: the buttons go away and the Buddy says "Answer in VS Code" until the Session moves on. Click a Buddy to see its Session's **Steps**: each tool call it made, one line each, in order. Click a Step to see its input and result. Text longer than 10,000 characters shows its first and last 5,000; the whole text is in the Session in VS Code. A **Subagent**'s work shows as Steps on its parent Session's Buddy. Each Buddy keeps its last 200 Steps. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
 
 The overlay learns about Sessions from Claude Code hooks, which post each event to a local server inside the overlay. Nothing about your Sessions is written to disk: restarting the overlay starts with no Buddies, and a Session already running gets its Buddy back as soon as it does anything.
 
 ## Requirements
 
 - Windows 11.
-- Node 24, on the `PATH` that VS Code sees. Claude Code runs the overlay's SessionStart hook with `node`.
+- Node 24, on the `PATH` that VS Code sees. Claude Code runs the overlay's SessionStart and PermissionRequest hooks with `node`.
 - The Claude Code extension for VS Code.
 
 ## Setup
@@ -26,13 +26,13 @@ Then **quit and restart VS Code** completely (all windows), and open a new termi
 
 ### 2. Optional: change the port
 
-The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them. The SessionStart hook reads `AGENT_MONITOR_PORT` itself.
+The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them. The SessionStart and PermissionRequest hooks read `AGENT_MONITOR_PORT` themselves.
 
 ### 3. Add the hooks to your user-level Claude Code settings
 
 Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it, keeping any hooks you already have. User-level settings apply to every project. The overlay never edits this file for you.
 
-In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\agent-monitor\\hooks\\forward.mjs`, with the full path to `hooks\forward.mjs` in this repo on your machine. In JSON, each backslash is written twice. To print that full path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`. It prints something like `D:\\Work\\agent-monitor\\hooks\\forward.mjs`.
+In the SessionStart and PermissionRequest hooks, replace the whole path inside `args`, `C:\\path\\to\\agent-monitor\\hooks\\forward.mjs`, with the full path to `hooks\forward.mjs` in this repo on your machine. In JSON, each backslash is written twice. To print that full path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`. It prints something like `D:\\Work\\agent-monitor\\hooks\\forward.mjs`.
 
 ```json
 {
@@ -45,6 +45,18 @@ In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\a
             "command": "node",
             "args": ["C:\\path\\to\\agent-monitor\\hooks\\forward.mjs"],
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["C:\\path\\to\\agent-monitor\\hooks\\forward.mjs"],
+            "timeout": 60
           }
         ]
       }
@@ -144,10 +156,13 @@ In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\a
 }
 ```
 
-- **SessionStart is a `command` hook.** Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code runs [hooks/forward.mjs](hooks/forward.mjs), which posts the event to the overlay. It reads the secret and port from its own environment. It prints nothing and exits 0 if the overlay isn't running, so your Session isn't held up. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
+- **SessionStart and PermissionRequest are `command` hooks.** Claude Code runs [hooks/forward.mjs](hooks/forward.mjs) for them, which posts the event to the overlay. It reads the secret from `AGENT_MONITOR_SECRET` and the port from `AGENT_MONITOR_PORT` in its own environment, which it inherits from VS Code: that's why the secret is a user environment variable and VS Code has to be restarted after setting it. It prints nothing and exits 0 if the overlay isn't running or doesn't answer, so your Session carries on as normal.
+  - Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
+  - PermissionRequest can't be an `http` hook either: when the overlay isn't running, an `http` PermissionRequest hook shows "A hook gave no usable answer, so it didn't check this action." in the Claude Code panel ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). For a Hold, the script waits for the overlay's answer and prints it. Its `timeout` is 60 seconds: the overlay's 50-second Hold plus 10. The overlay ends the Hold itself, so the `timeout` is only a backstop.
+  - A PermissionRequest for AskUserQuestion isn't Held; the overlay answers it straight away.
 - **The other events are `http` hooks.** `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
 - PostToolUse and PostToolUseFailure record each finished tool call as a Step. PreToolUse isn't registered, so a Step appears when its tool finishes, not when it starts ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). SubagentStart and SubagentStop show where a Subagent's Steps begin and end.
-- These events only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
+- The events other than PermissionRequest only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
 - Hooks are read when a Session starts, so start **new** Sessions after changing them.
 
 ### 4. Install and run
@@ -174,9 +189,9 @@ If the overlay can't start, it shows a message saying why. The usual causes are 
 
 The code is laid out as follows:
 
-- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry, the Step recorder (`steps.ts`) and the Buddy snapshot, and no Electron imports. The snapshot holds each Step's one-line summary; the renderer asks the core for a Step's input and result only when it's expanded, so the snapshot sent after every event stays small. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses, Buddy snapshots and Step details.
+- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry, the Step recorder (`steps.ts`) and the Buddy snapshot, and no Electron imports. It also Holds permission prompts: each held request stays open, with its own timer, until it's answered in the overlay, answered in VS Code (its PostToolUse arrives) or Falls through. The snapshot holds each Step's one-line summary; the renderer asks the core for a Step's input and result only when it's expanded, so the snapshot sent after every event stays small. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses, Buddy snapshots and Step details. Hold expiry is tested with fake timers.
 - `src/main/index.ts` is the **Electron shell**. It creates the window and sends Buddy snapshots to the renderer over IPC.
 - `src/preload/` exposes that IPC to the renderer as `window.agentMonitor`.
 - `src/renderer/` is the React UI.
 - `src/shared/` holds the types that the main process and the renderer share.
-- `hooks/forward.mjs` is the **hook script** that Claude Code runs for SessionStart. It's plain Node with no dependencies, run from the repo rather than built. Its tests run it as a child process against the real server and against a closed port.
+- `hooks/forward.mjs` is the **hook script** that Claude Code runs for SessionStart and PermissionRequest. It's plain Node with no dependencies, run from the repo rather than built. Its tests run it as a child process against the real server and against a closed port.

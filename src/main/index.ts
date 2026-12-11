@@ -3,6 +3,7 @@
 // fed by the overlay core over IPC.
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
+import { PERMISSION_ANSWERS, type PermissionAnswer } from "../shared/buddy";
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
 import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
@@ -79,6 +80,10 @@ function createOverlayWindow(core: OverlayCore) {
   return window;
 }
 
+function isPermissionAnswer(value: unknown): value is PermissionAnswer {
+  return (PERMISSION_ANSWERS as readonly unknown[]).includes(value);
+}
+
 /** One line per event, e.g. "12:04:31.207 SessionStart 9ffb66ad source=startup → idle". */
 function printDebugEntry({ event, sessionId, source, reason, agentId, outcome }: DebugEntry) {
   const now = new Date();
@@ -111,6 +116,9 @@ async function start() {
   ipcMain.handle(IPC.getBuddies, () => core.getBuddies());
   ipcMain.handle(IPC.getStepDetails, (_event, sessionId: unknown, stepId: unknown) =>
     typeof sessionId === "string" && typeof stepId === "number" ? core.getStepDetails(sessionId, stepId) : null,
+  );
+  ipcMain.handle(IPC.answerPermission, (_event, holdId: unknown, answer: unknown) =>
+    typeof holdId === "number" && isPermissionAnswer(answer) ? core.answerPermission(holdId, answer) : false,
   );
   ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
     if (typeof height !== "number" || !Number.isFinite(height)) return;

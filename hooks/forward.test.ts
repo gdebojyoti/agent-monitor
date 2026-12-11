@@ -3,8 +3,8 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createOverlayCore, type OverlayCore } from "../src/main/core/overlay-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOverlayCore, PERMISSION_HOLD_MS, type OverlayCore } from "../src/main/core/overlay-core";
 
 const SECRET = "test-secret";
 const script = path.resolve(__dirname, "forward.mjs");
@@ -97,8 +97,58 @@ describe("hook forwarding script", () => {
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
   });
 
+  describe("Holding a permission prompt", () => {
+    const env = () => ({ AGENT_MONITOR_SECRET: SECRET, AGENT_MONITOR_PORT: String(port) });
+
+    /** Resolves with the id of the first Hold to appear. */
+    const holdShown = () =>
+      new Promise<number>((resolve) => {
+        const unsubscribe = core.subscribe((snapshot) => {
+          const hold = snapshot.flatMap((b) => b.holds).find((h) => h.status === "held");
+          if (!hold) return;
+          unsubscribe();
+          resolve(hold.id);
+        });
+      });
+
+    it("prints the overlay's decision when the user answers in the overlay", async () => {
+      const shown = holdShown();
+      const result = runHook(fixture("PermissionRequest-Bash-suggestions"), env());
+      core.answerPermission(await shown, "allow");
+
+      expect(await result).toEqual({
+        code: 0,
+        stdout: '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}',
+        stderr: "",
+      });
+    });
+
+    it("prints nothing and exits 0 when the Hold Falls through", async () => {
+      // Only the overlay's timers, in this process: the script waits in real time in its own.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const shown = holdShown();
+        const result = runHook(fixture("PermissionRequest-Bash-suggestions"), env());
+        await shown;
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
+
+        expect(await result).toEqual({ code: 0, stdout: "", stderr: "" });
+        expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("prints nothing and exits 0 for a PermissionRequest for AskUserQuestion, which isn't Held", async () => {
+      const result = await runHook(fixture("PermissionRequest-AskUserQuestion"), env());
+
+      expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+    });
+  });
+
   describe("against a stand-in overlay", () => {
-    // The overlay core sends no answers yet (Holds come in #5 and #6), so a stand-in plays the overlay.
+    // The overlay core doesn't Hold questions yet (#6), so a stand-in plays the overlay for those
+    // and for answers it would never give.
     const answer = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
     const servers: http.Server[] = [];
 

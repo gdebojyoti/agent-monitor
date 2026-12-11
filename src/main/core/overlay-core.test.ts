@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BuddySnapshot } from "../../shared/buddy";
 import {
   BUDDY_PALETTE,
   createOverlayCore,
+  PERMISSION_HOLD_MS,
   SECRET_HEADER,
   type DebugEntry,
   type OverlayCore,
@@ -48,6 +49,36 @@ async function post(
   return { status: res.status, body: await res.text() };
 }
 
+/** The next snapshot the core publishes. */
+function nextSnapshot() {
+  return new Promise<BuddySnapshot>((resolve) => {
+    const unsubscribe = core.subscribe((snapshot) => {
+      unsubscribe();
+      resolve(snapshot);
+    });
+  });
+}
+
+/**
+ * Posts an event that may Hold, as the hook script does, and returns once the overlay has applied
+ * it. `response` settles when the overlay answers, which for a Hold is when the Hold ends.
+ */
+async function hold(payload: Payload) {
+  const applied = nextSnapshot();
+  const response = post(payload);
+  // Closing the core at the end of a test cuts off any request still Held.
+  response.catch(() => {});
+  // A request that fails before it's applied mustn't leave the test waiting for a snapshot.
+  await Promise.race([applied, response]);
+  return { response };
+}
+
+/** Whether a request is still unanswered after a short wait. */
+async function stillWaiting(response: Promise<unknown>) {
+  const waited = new Promise((resolve) => setTimeout(resolve, 50, "waiting"));
+  return (await Promise.race([response.then(() => "answered", () => "failed"), waited])) === "waiting";
+}
+
 describe("overlay core", () => {
   it("creates an Idle Buddy labelled with the folder name on SessionStart", async () => {
     const res = await post(fixture("SessionStart-startup"));
@@ -60,6 +91,7 @@ describe("overlay core", () => {
         colour: expect.any(String),
         state: "idle",
         steps: [],
+        holds: [],
       },
     ] satisfies BuddySnapshot);
   });
@@ -105,7 +137,7 @@ describe("overlay core", () => {
   );
 
   it.each(fixturesThatCreateABuddy)("creates a Buddy for an unknown Session on %s", async (name) => {
-    await post(fixture(name, { session_id: "unknown-session" }));
+    await hold(fixture(name, { session_id: "unknown-session" }));
 
     expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["unknown-session"]);
   });
@@ -618,6 +650,378 @@ describe("overlay core", () => {
 
       expect(res).toEqual({ status: 200, body: "" });
       expect(snapshots).toHaveLength(1);
+    });
+  });
+
+  describe("permission Holds", () => {
+    const session = { session_id: "asking" };
+    const buddy = (sessionId = "asking") => core.getBuddies().find((b) => b.sessionId === sessionId);
+    const holds = (sessionId = "asking") => buddy(sessionId)?.holds ?? [];
+
+    it("Holds a PermissionRequest and shows its tool and input on the Buddy as Needs you", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+
+      expect(buddy()?.state).toBe("needs-you");
+      expect(holds()).toEqual([
+        {
+          id: expect.any(Number),
+          toolName: "PowerShell",
+          summary: "npm --version",
+          cwd: "C:\\work\\agent-monitor",
+          input: { command: "npm --version", description: "Check npm version" },
+          inputShortened: false,
+          alwaysAllow: ["Allow PowerShell(npm --version) for this project (just you)"],
+          status: "held",
+          subagent: null,
+        },
+      ]);
+      expect(await stillWaiting(response)).toBe(true);
+    });
+
+    it.each([
+      // From the recorded Grep fixture: the rule is wider than the call that asked for it.
+      ["the recorded Grep request", {}, "PermissionRequest-Grep-suggestions", ["Allow Read(//c/Users/user/.claude/**) for this Session"]],
+      [
+        "every kind of permission update",
+        {
+          permission_suggestions: [
+            { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }, { toolName: "WebSearch" }], behavior: "allow", destination: "projectSettings" },
+            { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm:*" }], behavior: "deny", destination: "userSettings" },
+            { type: "addRules", rules: [{ toolName: "Edit" }], behavior: "ask", destination: "somewhereNew" },
+            { type: "replaceRules", rules: [{ toolName: "Read" }], behavior: "allow", destination: "session" },
+            { type: "removeRules", rules: [{ toolName: "Bash", ruleContent: "git push:*" }], behavior: "allow", destination: "localSettings" },
+            { type: "setMode", mode: "acceptEdits", destination: "session" },
+            { type: "addDirectories", directories: ["D:\\shared", "D:\\data"], destination: "session" },
+            { type: "removeDirectories", directories: ["D:\\old"], destination: "localSettings" },
+            { type: "somethingNew", detail: 1 },
+          ],
+        },
+        "PermissionRequest-Bash-suggestions",
+        [
+          "Allow Bash(npm test:*), WebSearch for this project (everyone, in .claude/settings.json)",
+          "Deny Bash(rm:*) for all your projects",
+          "Always ask before Edit in somewhereNew",
+          "Replace the allow rules with Read for this Session",
+          "Remove the allow rule Bash(git push:*) for this project (just you)",
+          "Switch to acceptEdits mode for this Session",
+          "Give access to D:\\shared, D:\\data for this Session",
+          "Remove access to D:\\old for this project (just you)",
+          '{"type":"somethingNew","detail":1}',
+        ],
+      ],
+    ] as const)("says what Always allow would change, for %s", async (_, overrides, name, expected) => {
+      await hold(fixture(name, { ...session, ...overrides }));
+
+      expect(holds()[0]?.alwaysAllow).toEqual(expected);
+    });
+
+    it("shows the folder each call would run in, which the Buddy's folder name alone can't tell apart", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, cwd: "D:\\Old\\agent-monitor" }));
+      await hold(fixture("PermissionRequest-Bash-suggestions", { ...session, cwd: undefined }));
+
+      expect(buddy()?.label.folder).toBe("agent-monitor");
+      expect(holds().map((h) => h.cwd)).toEqual(["D:\\Old\\agent-monitor", ""]);
+    });
+
+    it("says when the Input it shows has been shortened, since Allow approves the whole call", async () => {
+      const long = "x".repeat(20_000);
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: { command: long } }));
+
+      expect(holds().map((h) => h.inputShortened)).toEqual([false, true]);
+    });
+
+    const decision = (decision: Payload) =>
+      JSON.parse(JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
+
+    it.each([
+      ["allow", { behavior: "allow" }, "working"],
+      // Like No in VS Code, Deny ends Claude's turn. That turn sends no Stop, so the Buddy goes to Idle itself.
+      ["deny", { behavior: "deny", message: "The user denied this in Agent Monitor.", interrupt: true }, "idle"],
+      [
+        "always-allow",
+        {
+          behavior: "allow",
+          // The request's permission_suggestions, passed back as they came.
+          updatedPermissions: [
+            {
+              type: "addRules",
+              rules: [{ toolName: "PowerShell", ruleContent: "npm --version" }],
+              behavior: "allow",
+              destination: "localSettings",
+            },
+          ],
+        },
+        "working",
+      ],
+    ] as const)("answers the Session with %s, and the Buddy moves on", async (answer, expected, state) => {
+      await post(fixture("UserPromptSubmit", session));
+      const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+
+      expect(core.answerPermission(holds()[0]!.id, answer)).toBe(true);
+
+      const res = await response;
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.body)).toEqual(decision(expected));
+      expect(buddy()?.state).toBe(state);
+      expect(holds()).toEqual([]);
+    });
+
+    it("keeps a Buddy at Needs you after a Deny while another prompt still waits", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      await hold(fixture("PermissionRequest-Bash-suggestions", session));
+      const [powerShell, bash] = holds();
+
+      core.answerPermission(powerShell!.id, "deny");
+      expect(buddy()?.state).toBe("needs-you");
+
+      core.answerPermission(bash!.id, "allow");
+      expect(buddy()?.state).toBe("working");
+    });
+
+    it("offers Always allow only when Claude Code sent permission suggestions", async () => {
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, permission_suggestions: [] }));
+      await hold(fixture("PermissionRequest-Bash-suggestions", { ...session, permission_suggestions: undefined }));
+
+      expect(holds().map((h) => h.alwaysAllow)).toEqual([[], []]);
+      expect(core.answerPermission(holds()[0]!.id, "always-allow")).toBe(false);
+      expect(holds()).toHaveLength(2);
+    });
+
+    it("doesn't Hold a PermissionRequest for AskUserQuestion, nor change the Buddy", async () => {
+      // Claude Code sends it right after the question's PreToolUse, which Holds the question itself.
+      await post(fixture("UserPromptSubmit", session));
+      const before = buddy();
+
+      const res = await post(fixture("PermissionRequest-AskUserQuestion", session));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(buddy()).toEqual(before);
+    });
+
+    it("shows a Subagent's permission prompt on its parent Session's Buddy", async () => {
+      await post(fixture("SubagentStart-general-purpose", session));
+      await hold(fixture("PermissionRequest-PowerShell-subagent-suggestions", session));
+
+      expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["asking"]);
+      expect(holds()[0]).toMatchObject({
+        toolName: "PowerShell",
+        summary: "npm --version",
+        subagent: { id: "afe02f9258efa7165", type: "general-purpose" },
+      });
+    });
+
+    it("puts Buddies that need the user first, keeping the order Sessions were first seen", async () => {
+      for (const id of ["first", "second", "third", "fourth"]) {
+        await post(fixture("UserPromptSubmit", { session_id: id }));
+      }
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { session_id: "fourth" }));
+      await hold(fixture("PermissionRequest-Bash-suggestions", { session_id: "second" }));
+
+      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+        ["second", "needs-you"],
+        ["fourth", "needs-you"],
+        ["first", "working"],
+        ["third", "working"],
+      ]);
+
+      core.answerPermission(holds("second")[0]!.id, "allow");
+      expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["fourth", "first", "second", "third"]);
+    });
+
+    describe("several at once", () => {
+      beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+      afterEach(() => void vi.useRealTimers());
+
+      it("Holds parallel prompts within a Session independently, each with its own timer", async () => {
+        await post(fixture("UserPromptSubmit", session));
+        const first = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        // The second and third prompts arrive a quarter of the Hold after the first.
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 4);
+        const second = await hold(fixture("PermissionRequest-Bash-suggestions", session));
+        const third = await hold(fixture("PermissionRequest-Grep-suggestions", session));
+        const [, bash, grep] = holds();
+
+        core.answerPermission(grep!.id, "deny");
+        expect(JSON.parse((await third.response).body).hookSpecificOutput.decision.behavior).toBe("deny");
+        expect(holds().map((h) => h.toolName)).toEqual(["PowerShell", "Bash"]);
+        expect(buddy()?.state).toBe("needs-you");
+
+        // The first prompt's Hold ends; the second still has a quarter of its own left.
+        await vi.advanceTimersByTimeAsync((PERMISSION_HOLD_MS * 3) / 4);
+        expect(await first.response).toEqual({ status: 200, body: "" });
+        expect(holds().map((h) => [h.toolName, h.status])).toEqual([
+          ["PowerShell", "fallen-through"],
+          ["Bash", "held"],
+        ]);
+
+        core.answerPermission(bash!.id, "allow");
+        expect(JSON.parse((await second.response).body).hookSpecificOutput.decision.behavior).toBe("allow");
+        // The fallen-through prompt still waits on VS Code.
+        expect(buddy()?.state).toBe("needs-you");
+      });
+
+      it("Holds prompts from different Sessions independently", async () => {
+        const mine = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
+        const theirs = await hold(fixture("PermissionRequest-PowerShell-suggestions", { session_id: "other" }));
+
+        await post(fixture("PostToolUse-PowerShell", { session_id: "other" }));
+        expect(await theirs.response).toEqual({ status: 200, body: "" });
+        expect(holds().map((h) => h.status)).toEqual(["held"]);
+
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
+        expect(await mine.response).toEqual({ status: 200, body: "" });
+        expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
+        expect(holds("other")).toEqual([]);
+      });
+
+      it("ends only one of two identical prompts when one tool call finishes", async () => {
+        const first = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        const [, second] = holds();
+
+        await post(fixture("PostToolUse-PowerShell", session));
+
+        expect(await first.response).toEqual({ status: 200, body: "" });
+        expect(holds()).toEqual([second]);
+      });
+    });
+
+    it("treats a Hold whose hook gave up waiting as fallen through", async () => {
+      // Claude Code stops the hook when its own timeout runs out, or when the Session is interrupted.
+      await post(fixture("UserPromptSubmit", session));
+      const controller = new AbortController();
+      const applied = nextSnapshot();
+      const request = fetch(`${baseUrl}/hooks/PermissionRequest`, {
+        method: "POST",
+        headers: { [SECRET_HEADER]: SECRET },
+        body: JSON.stringify(fixture("PermissionRequest-PowerShell-suggestions", session)),
+        signal: controller.signal,
+      }).catch(() => {});
+      await applied;
+      const fellThrough = nextSnapshot();
+
+      controller.abort();
+      await request;
+      await fellThrough;
+
+      expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
+      expect(buddy()?.state).toBe("needs-you");
+    });
+
+    describe("answered in VS Code during the Hold", () => {
+      it.each([
+        ["PermissionRequest-PowerShell-suggestions", "PostToolUse-PowerShell"],
+        ["PermissionRequest-Bash-suggestions", "PostToolUseFailure-Bash"],
+      ])("ends the Hold for %s when its %s arrives", async (request, finished) => {
+        await post(fixture("UserPromptSubmit", session));
+        const { response } = await hold(fixture(request, session));
+
+        await post(fixture(finished, session));
+
+        expect(await response).toEqual({ status: 200, body: "" });
+        expect(holds()).toEqual([]);
+        expect(buddy()?.state).toBe("working");
+      });
+
+      it("matches the tool call by tool name and input, whatever order the input's fields come in", async () => {
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await post(fixture("PostToolUse-PowerShell", { ...session, tool_input: { command: "npm --version" } }));
+        await post(fixture("PostToolUse-PowerShell", { ...session, tool_name: "Bash" }));
+        expect(holds()).toHaveLength(1);
+
+        await post(
+          fixture("PostToolUse-PowerShell", {
+            ...session,
+            tool_input: { description: "Check npm version", command: "npm --version" },
+          }),
+        );
+        expect(holds()).toEqual([]);
+      });
+
+      it("matches the tool call to whoever asked: the Session itself or one of its Subagents", async () => {
+        const subagentCall = fixture("PermissionRequest-PowerShell-subagent-suggestions", session);
+        const ofSubagent = { ...session, agent_id: subagentCall.agent_id, tool_input: subagentCall.tool_input };
+        await post(fixture("SubagentStart-general-purpose", session));
+        // The Session asks first, for the very same call.
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: subagentCall.tool_input }));
+        await hold(subagentCall);
+        const [sessionHold] = holds();
+
+        await post(fixture("PostToolUse-PowerShell-subagent", ofSubagent));
+
+        expect(holds()).toEqual([sessionHold]);
+      });
+
+      it("ignores a matching tool call from another Session", async () => {
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await post(fixture("PostToolUse-PowerShell", { session_id: "someone-else" }));
+
+        expect(holds()).toHaveLength(1);
+      });
+    });
+
+    describe("expiry", () => {
+      // Only the core's own timers: the HTTP client and server keep running in real time.
+      beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+      afterEach(() => void vi.useRealTimers());
+
+      it("Falls through when the Hold ends: an empty 200, and the Buddy stays Needs you with no buttons", async () => {
+        await post(fixture("UserPromptSubmit", session));
+        const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        const [held] = holds();
+
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS - 1);
+        expect(holds().map((h) => h.status)).toEqual(["held"]);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await response).toEqual({ status: 200, body: "" });
+        expect(buddy()?.state).toBe("needs-you");
+        expect(holds()).toEqual([{ ...held, status: "fallen-through" }]);
+        // Its buttons no longer work: only VS Code can answer it now.
+        expect(core.answerPermission(held!.id, "allow")).toBe(false);
+      });
+
+      it("clears a fallen-through prompt when its tool call finishes after Allow in VS Code", async () => {
+        await post(fixture("UserPromptSubmit", session));
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
+
+        await post(fixture("PostToolUse-PowerShell", session));
+
+        expect(holds()).toEqual([]);
+        expect(buddy()?.state).toBe("working");
+      });
+
+      it.each([
+        ["the next prompt", "UserPromptSubmit", "working"],
+        ["the Session ending", "SessionEnd-other", "ended"],
+      ])("clears a fallen-through prompt denied in VS Code on %s", async (_, next, state) => {
+        // Deny in VS Code sends no event at all, so the Session moving on is the first sign of it.
+        await post(fixture("UserPromptSubmit", session));
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
+        await post(fixture("Stop", session));
+        expect(buddy()?.state).toBe("needs-you");
+
+        await post(fixture(next, session));
+
+        expect(holds()).toEqual([]);
+        expect(buddy()?.state).toBe(state);
+      });
+    });
+
+    it("does nothing for an answer to a Hold it doesn't know", async () => {
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      const [held] = holds();
+
+      expect(core.answerPermission(held!.id + 1, "allow")).toBe(false);
+      expect(core.answerPermission(held!.id, "allow")).toBe(true);
+      expect(core.answerPermission(held!.id, "deny")).toBe(false);
     });
   });
 
