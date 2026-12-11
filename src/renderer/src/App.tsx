@@ -72,7 +72,7 @@ function DetailValue({ value }: { value: unknown }) {
   return <pre>{asText(value)}</pre>;
 }
 
-function StepDetailsView({ sessionId, step }: { sessionId: string; step: Step }) {
+function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step: Step; onShown: () => void }) {
   const [details, setDetails] = useState<StepDetails | null | "loading">("loading");
   // Depends on the Step itself, not just its id: a Subagent's start Step is updated in place
   // when the Agent call that launched it finishes, and its details change with it.
@@ -85,6 +85,10 @@ function StepDetailsView({ sessionId, step }: { sessionId: string; step: Step })
       active = false;
     };
   }, [sessionId, step]);
+  useLayoutEffect(() => {
+    if (details !== "loading") onShown();
+    // Only once the details have arrived and taken their space.
+  }, [details]);
 
   if (details === "loading") return null;
   if (details === null) return <p className="step-details step-details__none">No longer available.</p>;
@@ -129,23 +133,25 @@ function StepRow({
   step,
   open,
   onToggle,
+  onDetailsShown,
 }: {
   sessionId: string;
   step: Step;
   open: boolean;
-  onToggle: () => void;
+  onToggle: (line: HTMLElement) => void;
+  onDetailsShown: () => void;
 }) {
   const failed = step.outcome === "failed";
   // A Subagent's own tool calls are indented under its start Step. Its start and finish
   // are things the parent Session did, so they aren't.
   const bySubagent = step.kind === "tool" && step.subagent !== null;
   return (
-    <li className={`step${failed ? " step--failed" : ""}${bySubagent ? " step--by-subagent" : ""}`}>
+    <li className={`step${failed ? " step--failed" : ""}${bySubagent ? " step--by-subagent" : ""}`} data-step-id={step.id}>
       <button
         type="button"
         className="step__line"
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={(e) => onToggle(e.currentTarget)}
         title={bySubagent ? `By Subagent ${step.subagent!.type || step.subagent!.id}` : undefined}
       >
         <span className="step__mark" aria-label={failed ? "Failed" : "Succeeded"}>
@@ -154,7 +160,7 @@ function StepRow({
         <span className="step__name">{stepTitle(step)}</span>
         {step.summary && <span className="step__summary">{step.summary}</span>}
       </button>
-      {open && <StepDetailsView sessionId={sessionId} step={step} />}
+      {open && <StepDetailsView sessionId={sessionId} step={step} onShown={onDetailsShown} />}
     </li>
   );
 }
@@ -164,14 +170,15 @@ function isScrolledToBottom(list: HTMLElement): boolean {
 }
 
 /**
- * The Buddy's Steps, oldest first. The list starts at the newest Step and follows new ones while
- * it's scrolled to the bottom and no Step is expanded, so a new Step never moves a Step being read.
+ * The Buddy's Steps, oldest first, with at most one expanded. The list starts at the newest Step
+ * and follows new ones while it's scrolled to the bottom and no Step is expanded, so a new Step
+ * never moves a Step being read.
  */
 function StepList({ buddy }: { buddy: Buddy }) {
   const ref = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
-  const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set());
-  const anyOpen = buddy.steps.some((step) => openIds.has(step.id));
+  const [openId, setOpenId] = useState<number | null>(null);
+  const anyOpen = openId !== null && buddy.steps.some((step) => step.id === openId);
   const newestId = buddy.steps.at(-1)?.id;
   useLayoutEffect(() => {
     const list = ref.current;
@@ -182,12 +189,32 @@ function StepList({ buddy }: { buddy: Buddy }) {
     // Only a new Step should scroll the list, not closing an expanded one.
   }, [newestId]);
 
-  const toggle = (stepId: number) =>
-    setOpenIds((open) => {
-      const next = new Set(open);
-      if (!next.delete(stepId)) next.add(stepId);
-      return next;
-    });
+  // Opening a Step closes the one already open. If that one is above, closing it would pull the
+  // clicked line up from under the pointer, so the list scrolls to keep the line where it was.
+  // It does so again once the new details arrive: until then the list may be too short to scroll
+  // that far. In a list short enough to fit, the line still moves, but nothing is hidden.
+  const anchor = useRef<{ stepId: number; offset: number } | null>(null);
+  const toggle = (stepId: number, line: HTMLElement) => {
+    const list = ref.current;
+    if (list) anchor.current = { stepId, offset: line.getBoundingClientRect().top - list.getBoundingClientRect().top };
+    setOpenId((open) => (open === stepId ? null : stepId));
+  };
+  const keepClickedLineInPlace = () => {
+    const list = ref.current;
+    const kept = anchor.current;
+    const row = kept && list?.querySelector<HTMLElement>(`[data-step-id="${kept.stepId}"]`);
+    if (!list || !kept || !row) return;
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - kept.offset;
+  };
+  useLayoutEffect(() => {
+    keepClickedLineInPlace();
+    // Closing a Step loads no details, so there's nothing more to wait for.
+    if (openId === null) anchor.current = null;
+  }, [openId]);
+  const detailsShown = () => {
+    keepClickedLineInPlace();
+    anchor.current = null;
+  };
 
   if (buddy.steps.length === 0) return <p className="steps steps--empty">No Steps yet.</p>;
   return (
@@ -202,8 +229,9 @@ function StepList({ buddy }: { buddy: Buddy }) {
           key={step.id}
           sessionId={buddy.sessionId}
           step={step}
-          open={openIds.has(step.id)}
-          onToggle={() => toggle(step.id)}
+          open={step.id === openId}
+          onToggle={(line) => toggle(step.id, line)}
+          onDetailsShown={detailsShown}
         />
       ))}
     </ol>
