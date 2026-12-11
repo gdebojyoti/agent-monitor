@@ -16,6 +16,7 @@ import type {
   Subagent,
 } from "../../shared/buddy";
 import { folderName, promptSnippet } from "./label";
+import { describePermissionUpdates } from "./permission-updates";
 import { createStepLog, keptValue, toolSummary, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
@@ -267,10 +268,14 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     if (state) session.eventState = state;
 
     // A finished tool call ends its Hold: it was answered in VS Code, during the Hold or after it.
-    // A PermissionRequest has no tool_use_id, so the tool call is recognised by its name and input.
+    // A PermissionRequest has no tool_use_id, so the tool call is recognised by who asked (the
+    // Session itself or one of its Subagents), the tool's name and its input.
     if (event === "PostToolUse" || event === "PostToolUseFailure") {
       const answered = session.holds.find(
-        (h) => h.hold.toolName === payload.tool_name && sameJson(h.toolInput, payload.tool_input),
+        (h) =>
+          (h.hold.subagent?.id ?? null) === subagentId &&
+          h.hold.toolName === payload.tool_name &&
+          sameJson(h.toolInput, payload.tool_input),
       );
       if (answered) endHold(answered, NO_DECISION);
     }
@@ -300,6 +305,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
   function newHold(session: SessionRecord, payload: HookPayload, subagent: Subagent | null): HoldRecord {
     const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "";
     const suggestions = Array.isArray(payload.permission_suggestions) ? payload.permission_suggestions : [];
+    const shownInput = keptValue(payload.tool_input ?? null);
     return {
       session,
       suggestions,
@@ -307,8 +313,10 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
         id: ++holdsMade,
         toolName,
         summary: toolSummary(toolName, payload.tool_input, payload.cwd),
-        input: keptValue(payload.tool_input ?? null),
-        canAlwaysAllow: suggestions.length > 0,
+        input: shownInput,
+        // Long text is cut and deep nesting replaced; either way it no longer equals what was sent.
+        inputShortened: !sameJson(shownInput, payload.tool_input ?? null),
+        alwaysAllow: Object.freeze(describePermissionUpdates(suggestions)),
         status: "held",
         subagent,
       }),

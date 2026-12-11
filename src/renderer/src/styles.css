@@ -8,8 +8,17 @@ html,
 body {
   margin: 0;
   background: transparent;
-  overflow: hidden;
   user-select: none;
+}
+
+/*
+ * The window is as tall as the content, but never taller than the screen. When the content is
+ * taller (several prompts, say), the page scrolls, so every prompt's buttons can still be reached.
+ */
+html {
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .overlay {
@@ -210,6 +219,29 @@ body {
 
 .hold__answer--deny:hover:not(:disabled) {
   background: rgb(239 68 68 / 0.35);
+}
+
+.hold__warning {
+  margin: 6px 0 0;
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+.hold__always-allow {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #a1a1aa;
+}
+
+.hold__always-allow p {
+  margin: 0;
+}
+
+.hold__always-allow ul {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  color: #d4d4d8;
+  overflow-wrap: anywhere;
 }
 
 .hold__fallen-through {

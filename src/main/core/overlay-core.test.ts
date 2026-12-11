@@ -669,12 +669,58 @@ describe("overlay core", () => {
           toolName: "PowerShell",
           summary: "npm --version",
           input: { command: "npm --version", description: "Check npm version" },
-          canAlwaysAllow: true,
+          inputShortened: false,
+          alwaysAllow: ["Allow PowerShell(npm --version) for this project (just you)"],
           status: "held",
           subagent: null,
         },
       ]);
       expect(await stillWaiting(response)).toBe(true);
+    });
+
+    it.each([
+      // From the recorded Grep fixture: the rule is wider than the call that asked for it.
+      ["the recorded Grep request", {}, "PermissionRequest-Grep-suggestions", ["Allow Read(//c/Users/user/.claude/**) for this Session"]],
+      [
+        "every kind of permission update",
+        {
+          permission_suggestions: [
+            { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }, { toolName: "WebSearch" }], behavior: "allow", destination: "projectSettings" },
+            { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm:*" }], behavior: "deny", destination: "userSettings" },
+            { type: "addRules", rules: [{ toolName: "Edit" }], behavior: "ask", destination: "somewhereNew" },
+            { type: "replaceRules", rules: [{ toolName: "Read" }], behavior: "allow", destination: "session" },
+            { type: "removeRules", rules: [{ toolName: "Bash", ruleContent: "git push:*" }], behavior: "allow", destination: "localSettings" },
+            { type: "setMode", mode: "acceptEdits", destination: "session" },
+            { type: "addDirectories", directories: ["D:\\shared", "D:\\data"], destination: "session" },
+            { type: "removeDirectories", directories: ["D:\\old"], destination: "localSettings" },
+            { type: "somethingNew", detail: 1 },
+          ],
+        },
+        "PermissionRequest-Bash-suggestions",
+        [
+          "Allow Bash(npm test:*), WebSearch for this project (everyone, in .claude/settings.json)",
+          "Deny Bash(rm:*) for all your projects",
+          "Always ask before Edit in somewhereNew",
+          "Replace the allow rules with Read for this Session",
+          "Remove the allow rule Bash(git push:*) for this project (just you)",
+          "Switch to acceptEdits mode for this Session",
+          "Give access to D:\\shared, D:\\data for this Session",
+          "Remove access to D:\\old for this project (just you)",
+          '{"type":"somethingNew","detail":1}',
+        ],
+      ],
+    ] as const)("says what Always allow would change, for %s", async (_, overrides, name, expected) => {
+      await hold(fixture(name, { ...session, ...overrides }));
+
+      expect(holds()[0]?.alwaysAllow).toEqual(expected);
+    });
+
+    it("says when the Input it shows has been shortened, since Allow approves the whole call", async () => {
+      const long = "x".repeat(20_000);
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: { command: long } }));
+
+      expect(holds().map((h) => h.inputShortened)).toEqual([false, true]);
     });
 
     const decision = (decision: Payload) =>
@@ -730,7 +776,7 @@ describe("overlay core", () => {
       await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, permission_suggestions: [] }));
       await hold(fixture("PermissionRequest-Bash-suggestions", { ...session, permission_suggestions: undefined }));
 
-      expect(holds().map((h) => h.canAlwaysAllow)).toEqual([false, false]);
+      expect(holds().map((h) => h.alwaysAllow)).toEqual([[], []]);
       expect(core.answerPermission(holds()[0]!.id, "always-allow")).toBe(false);
       expect(holds()).toHaveLength(2);
     });
@@ -885,6 +931,20 @@ describe("overlay core", () => {
           }),
         );
         expect(holds()).toEqual([]);
+      });
+
+      it("matches the tool call to whoever asked: the Session itself or one of its Subagents", async () => {
+        const subagentCall = fixture("PermissionRequest-PowerShell-subagent-suggestions", session);
+        const ofSubagent = { ...session, agent_id: subagentCall.agent_id, tool_input: subagentCall.tool_input };
+        await post(fixture("SubagentStart-general-purpose", session));
+        // The Session asks first, for the very same call.
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: subagentCall.tool_input }));
+        await hold(subagentCall);
+        const [sessionHold] = holds();
+
+        await post(fixture("PostToolUse-PowerShell-subagent", ofSubagent));
+
+        expect(holds()).toEqual([sessionHold]);
       });
 
       it("ignores a matching tool call from another Session", async () => {

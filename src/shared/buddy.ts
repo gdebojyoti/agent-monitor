@@ -67,8 +67,14 @@ export interface PermissionHold {
   summary: string;
   /** The tool's input, with long text shortened as in a Step's details. */
   input: unknown;
-  /** Whether Claude Code offered permission suggestions, which Always allow applies. */
-  canAlwaysAllow: boolean;
+  /** Whether `input` leaves part of the call out. Allow approves the whole call, not what's shown. */
+  inputShortened: boolean;
+  /**
+   * What Always allow would change, one line per permission update Claude Code suggested, such as
+   * "Allow PowerShell(npm --version) for this project (just you)". Empty when there were no
+   * suggestions, and then Always allow isn't offered.
+   */
+  alwaysAllow: readonly string[];
   status: "held" | "fallen-through";
   /** The Subagent that asked, or null if the Session asked itself. */
   subagent: Subagent | null;

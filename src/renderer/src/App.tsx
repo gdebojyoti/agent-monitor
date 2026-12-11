@@ -307,7 +307,7 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
       },
     );
   };
-  const answers = PERMISSION_ANSWERS.filter((choice) => choice !== "always-allow" || hold.canAlwaysAllow);
+  const answers = PERMISSION_ANSWERS.filter((choice) => choice !== "always-allow" || hold.alwaysAllow.length > 0);
   const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
   const tool = hold.toolName || "a tool";
 
@@ -325,20 +325,36 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
           </div>
         </StepDetailsBoundary>
       </details>
+      {hold.inputShortened && (
+        <p className="hold__warning">Part of the input isn't shown here. Allow approves all of it: check it in VS Code.</p>
+      )}
       {hold.status === "held" ? (
-        <div className="hold__answers">
-          {answers.map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              className={`hold__answer hold__answer--${choice}`}
-              disabled={sending}
-              onClick={() => answer(choice)}
-            >
-              {ANSWER_TEXT[choice]}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="hold__answers">
+            {answers.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                className={`hold__answer hold__answer--${choice}`}
+                disabled={sending}
+                onClick={() => answer(choice)}
+              >
+                {ANSWER_TEXT[choice]}
+              </button>
+            ))}
+          </div>
+          {hold.alwaysAllow.length > 0 && (
+            // A suggested rule can be wider than this one call, so say what Always allow agrees to.
+            <div className="hold__always-allow">
+              <p>Always allow also:</p>
+              <ul>
+                {hold.alwaysAllow.map((change, i) => (
+                  <li key={i}>{change}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
       ) : (
         <p className="hold__fallen-through">Answer in VS Code</p>
       )}
