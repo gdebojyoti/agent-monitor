@@ -79,8 +79,23 @@ describe("overlay core", () => {
     .filter((f) => f.endsWith(".json"))
     .map((f) => f.replace(/\.json$/, ""));
 
-  // A SubagentStop for an unknown Session can't have had its SubagentStart seen, so it's ignored (below).
-  const fixturesThatCreateABuddy = allFixtures.filter((name) => !name.startsWith("SubagentStop"));
+  // A SubagentStop for an unknown Session can't have had its SubagentStart seen, and a
+  // SessionEnd for an unknown Session has nothing left to show, so both are ignored (below).
+  const fixturesThatCreateABuddy = allFixtures.filter(
+    (name) => !name.startsWith("SubagentStop") && !name.startsWith("SessionEnd"),
+  );
+
+  it.each(["SessionEnd-other", "SessionEnd-clear"])(
+    "creates no Buddy for a Session first seen on its %s",
+    async (name) => {
+      // The VS Code extension ends a Session that was opened but never prompted,
+      // and the overlay sees nothing from it before that.
+      const res = await post(fixture(name, { session_id: "never-used" }));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies()).toEqual([]);
+    },
+  );
 
   it.each(fixturesThatCreateABuddy)("creates a Buddy for an unknown Session on %s", async (name) => {
     await post(fixture(name, { session_id: "unknown-session" }));

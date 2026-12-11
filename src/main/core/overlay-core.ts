@@ -106,6 +106,9 @@ export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
 
     // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
     if (event === "SubagentStop" && !(agentId && session?.runningSubagents.delete(agentId))) return;
+    // A Session first seen as it ends will never do anything, so its Buddy would only be clutter.
+    // The VS Code extension sends this for a Session that was opened but never prompted.
+    if (event === "SessionEnd" && !session) return;
 
     if (!session) {
       session = {
