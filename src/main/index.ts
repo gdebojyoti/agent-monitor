@@ -1,0 +1,113 @@
+// The Electron shell: one frameless, transparent, always-on-top window in the
+// top-right corner of the primary monitor that never takes focus on its own,
+// fed by the overlay core over IPC.
+import path from "node:path";
+import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
+import { IPC } from "../shared/ipc";
+import { readConfig } from "./config";
+import { createOverlayCore, type OverlayCore } from "./core/overlay-core";
+
+const WINDOW_WIDTH = 320;
+const SCREEN_MARGIN = 12;
+
+let overlay: BrowserWindow | null = null;
+let contentHeight = 1;
+
+function fail(message: string): never {
+  dialog.showErrorBox("Agent Monitor", message);
+  app.exit(1);
+  throw new Error(message);
+}
+
+/** Top-right of the primary monitor's work area, as tall as the content (within the screen). */
+function overlayBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const height = Math.max(1, Math.min(contentHeight, area.height - 2 * SCREEN_MARGIN));
+  return {
+    x: area.x + area.width - WINDOW_WIDTH - SCREEN_MARGIN,
+    y: area.y + SCREEN_MARGIN,
+    width: WINDOW_WIDTH,
+    height,
+  };
+}
+
+function createOverlayWindow(core: OverlayCore) {
+  const window = new BrowserWindow({
+    ...overlayBounds(),
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    // Shown with showInactive() below, so it never takes keyboard focus on its own.
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "../preload/index.js"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // Keep rendering Buddy changes while another window has focus.
+      backgroundThrottling: false,
+    },
+  });
+  window.setAlwaysOnTop(true, "screen-saver");
+  window.once("ready-to-show", () => window.showInactive());
+
+  const unsubscribe = core.subscribe((snapshot) => {
+    if (!window.isDestroyed()) window.webContents.send(IPC.buddies, snapshot);
+  });
+  window.on("closed", () => {
+    unsubscribe();
+    overlay = null;
+  });
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void window.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    void window.loadFile(path.join(__dirname, "../renderer/index.html"));
+  }
+  return window;
+}
+
+async function start() {
+  const result = readConfig();
+  if (!result.ok) fail(result.problem);
+  const { port, secret } = result.config;
+
+  const core = createOverlayCore({ secret });
+  try {
+    await core.listen(port);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    fail(
+      code === "EADDRINUSE"
+        ? `Port ${port} is already in use. Is Agent Monitor already running? To use another port, set AGENT_MONITOR_PORT and update the hook URLs (see the README).`
+        : `Couldn't listen on 127.0.0.1:${port}: ${String(error)}`,
+    );
+  }
+
+  ipcMain.handle(IPC.getBuddies, () => core.getBuddies());
+  ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
+    if (typeof height !== "number" || !Number.isFinite(height)) return;
+    contentHeight = Math.ceil(height);
+    overlay?.setBounds(overlayBounds());
+  });
+  screen.on("display-metrics-changed", () => overlay?.setBounds(overlayBounds()));
+
+  overlay = createOverlayWindow(core);
+  app.on("before-quit", () => void core.close());
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  // The overlay has no other windows; it keeps running until quit from the terminal.
+  app.on("window-all-closed", () => {});
+  void app.whenReady().then(start);
+}

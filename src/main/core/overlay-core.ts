@@ -1,0 +1,197 @@
+// The overlay core: everything except drawing. It has no Electron imports, so
+// tests run it in plain Node through its public faces:
+// - In: the authenticated loopback HTTP endpoint that Claude Code's hooks post to.
+// - Out: a subscribable Buddy snapshot.
+// Nothing about Sessions is written to disk.
+import { timingSafeEqual } from "node:crypto";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Buddy, BuddySnapshot, SessionState } from "../../shared/buddy";
+import { folderName, promptSnippet } from "./label";
+
+export const SECRET_HEADER = "x-agent-monitor-secret";
+
+/** Buddy colours, handed out in turn as Sessions are first seen. */
+export const BUDDY_PALETTE: readonly string[] = [
+  "#f97316", // orange
+  "#3b82f6", // blue
+  "#22c55e", // green
+  "#a855f7", // purple
+  "#ec4899", // pink
+  "#eab308", // yellow
+  "#14b8a6", // teal
+  "#ef4444", // red
+];
+
+/** The Session state each event moves a Buddy to (spec #1, "Session state model"). */
+const STATE_AFTER: Partial<Record<string, SessionState>> = {
+  SessionStart: "idle",
+  UserPromptSubmit: "working",
+  PostToolUse: "working",
+  PostToolUseFailure: "working",
+  Stop: "idle",
+  SessionEnd: "ended",
+};
+
+/**
+ * A Buddy first seen on an event that sets no state (a Subagent or Notification
+ * event, say) belongs to a Session that is partway through a turn.
+ */
+const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
+
+interface SessionRecord {
+  buddy: Buddy;
+  /** True until the first prompt with text of its own, for Sessions seen from SessionStart. */
+  awaitingFirstPrompt: boolean;
+}
+
+export interface OverlayCoreOptions {
+  /** The shared secret every hook request must carry in the `x-agent-monitor-secret` header. */
+  secret: string;
+}
+
+export interface OverlayCore {
+  /** Starts listening on 127.0.0.1. Pass 0 for a random port. Resolves to the port in use. */
+  listen(port: number): Promise<number>;
+  close(): Promise<void>;
+  getBuddies(): BuddySnapshot;
+  /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
+  subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
+}
+
+/** Tool results can be large (a PostToolUse for a big Read), but not this large. */
+const MAX_BODY_BYTES = 16 * 1024 * 1024;
+
+type HookPayload = Record<string, unknown> & { session_id: string; hook_event_name: string };
+
+/** A hook payload, or null if the body isn't a JSON object naming a Session and an event. */
+function parsePayload(raw: string): HookPayload | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const payload = value as Record<string, unknown>;
+  if (typeof payload.session_id !== "string" || payload.session_id === "") return null;
+  if (typeof payload.hook_event_name !== "string") return null;
+  return payload as HookPayload;
+}
+
+function freezeBuddy(buddy: Buddy): Buddy {
+  Object.freeze(buddy.label);
+  return Object.freeze(buddy);
+}
+
+export function createOverlayCore({ secret }: OverlayCoreOptions): OverlayCore {
+  const sessions = new Map<string, SessionRecord>();
+  const listeners = new Set<(snapshot: BuddySnapshot) => void>();
+  let sessionsSeen = 0;
+  let snapshot: BuddySnapshot = Object.freeze([]);
+
+  function handleEvent(payload: HookPayload) {
+    const { session_id: sessionId, hook_event_name: event } = payload;
+    let session = sessions.get(sessionId);
+    if (!session) {
+      session = {
+        buddy: {
+          sessionId,
+          label: { folder: folderName(payload.cwd), prompt: null },
+          colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
+          state: STATE_WHEN_FIRST_SEEN_MIDWAY,
+        },
+        // Only a Session seen from its start can know which prompt is its first.
+        awaitingFirstPrompt: event === "SessionStart",
+      };
+      sessions.set(sessionId, session);
+    }
+
+    let buddy = session.buddy;
+    if (event === "UserPromptSubmit" && session.awaitingFirstPrompt) {
+      const prompt = promptSnippet(payload.prompt);
+      if (prompt) {
+        session.awaitingFirstPrompt = false;
+        buddy = { ...buddy, label: { ...buddy.label, prompt } };
+      }
+    }
+    const state = STATE_AFTER[event];
+    if (state) buddy = { ...buddy, state };
+    session.buddy = freezeBuddy(buddy);
+
+    publish();
+  }
+
+  function publish() {
+    snapshot = Object.freeze([...sessions.values()].map((s) => s.buddy));
+    for (const listener of listeners) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        console.error("Agent Monitor: a Buddy snapshot subscriber threw", error);
+      }
+    }
+  }
+
+  const expectedSecret = Buffer.from(secret, "utf8");
+
+  function isAuthorised(req: http.IncomingMessage) {
+    const given = req.headers[SECRET_HEADER];
+    if (typeof given !== "string") return false;
+    const givenBytes = Buffer.from(given, "utf8");
+    return givenBytes.length === expectedSecret.length && timingSafeEqual(givenBytes, expectedSecret);
+  }
+
+  const server = http.createServer((req, res) => {
+    const reply = (status: number) => {
+      res.writeHead(status, { Connection: "close" });
+      res.end();
+    };
+    if (!isAuthorised(req)) return reply(401);
+    const { pathname } = new URL(req.url ?? "/", "http://localhost");
+    if (req.method !== "POST" || !(pathname === "/hooks" || pathname.startsWith("/hooks/"))) {
+      return reply(404);
+    }
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reply(413);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const payload = parsePayload(Buffer.concat(chunks).toString("utf8"));
+      if (!payload) return reply(400);
+      handleEvent(payload);
+      // Every event in this slice only reports, so it gets an immediate empty 200.
+      reply(200);
+    });
+  });
+
+  return {
+    listen(port) {
+      return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+      });
+    },
+    close() {
+      return new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+    getBuddies() {
+      return snapshot;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
