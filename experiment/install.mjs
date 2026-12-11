@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { addLoggingHook, LOGGED_EVENTS } from "./lib/settings.mjs";
+import { SECRET_HEADER } from "./lib/hold.mjs";
 import {
   userSettingsPath,
   settingsBackupPath,
@@ -17,6 +18,9 @@ import {
   defaultScratchDir,
   experimentDir,
   HOLD_SERVER_PORT,
+  DEFAULT_HOLD_SECONDS,
+  DEFAULT_QUESTION_HOLD_SECONDS,
+  HOOK_TIMEOUT_MARGIN_SECONDS,
 } from "./paths.mjs";
 
 const { values } = parseArgs({ options: { scratch: { type: "string", default: defaultScratchDir } } });
@@ -30,7 +34,11 @@ fs.mkdirSync(logDir, { recursive: true });
 console.log(`Added the log-only hook to ${userSettingsPath} (backup: ${settingsBackupPath}).`);
 
 // 2. Scratch project.
-const HOLD_EVENTS = { PermissionRequest: 30, PreToolUse: 50 }; // Hold + 10s, as in the spec
+const HOOK_TIMEOUT_SECONDS = {
+  PermissionRequest: DEFAULT_HOLD_SECONDS + HOOK_TIMEOUT_MARGIN_SECONDS,
+  PreToolUse: DEFAULT_QUESTION_HOLD_SECONDS + HOOK_TIMEOUT_MARGIN_SECONDS,
+};
+const REPORTING_HOOK_TIMEOUT_SECONDS = 10;
 
 function scratchSettings() {
   const hooks = {};
@@ -41,8 +49,8 @@ function scratchSettings() {
           {
             type: "http",
             url: `http://127.0.0.1:${HOLD_SERVER_PORT}/hooks/${event}`,
-            timeout: HOLD_EVENTS[event] ?? 10,
-            headers: { "X-Agent-Monitor-Secret": "$AGENT_MONITOR_SECRET" },
+            timeout: HOOK_TIMEOUT_SECONDS[event] ?? REPORTING_HOOK_TIMEOUT_SECONDS,
+            headers: { [SECRET_HEADER]: "$AGENT_MONITOR_SECRET" },
             allowedEnvVars: ["AGENT_MONITOR_SECRET"],
           },
         ],

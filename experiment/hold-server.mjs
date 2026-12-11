@@ -4,19 +4,26 @@
 // early disconnect is logged to hold-server.jsonl and the console.
 //
 //   node experiment/hold-server.mjs [--mode fallthrough|allow|deny] [--hold 20]
-//                                   [--question-hold 40] [--port 47821] [--secret <value>]
+//                                   [--question-hold 40] [--secret <value>]
+//
+// Holds longer than the defaults outlast the scratch hooks' timeouts (Hold + 10s).
 import fs from "node:fs";
 import http from "node:http";
 import { parseArgs } from "node:util";
 import { planResponse, SECRET_HEADER } from "./lib/hold.mjs";
-import { logDir, holdServerLogPath, HOLD_SERVER_PORT } from "./paths.mjs";
+import {
+  logDir,
+  holdServerLogPath,
+  HOLD_SERVER_PORT,
+  DEFAULT_HOLD_SECONDS,
+  DEFAULT_QUESTION_HOLD_SECONDS,
+} from "./paths.mjs";
 
 const { values } = parseArgs({
   options: {
     mode: { type: "string", default: "fallthrough" },
-    hold: { type: "string", default: "20" },
-    "question-hold": { type: "string", default: "40" },
-    port: { type: "string", default: String(HOLD_SERVER_PORT) },
+    hold: { type: "string", default: String(DEFAULT_HOLD_SECONDS) },
+    "question-hold": { type: "string", default: String(DEFAULT_QUESTION_HOLD_SECONDS) },
     secret: { type: "string" },
   },
 });
@@ -71,7 +78,7 @@ const server = http.createServer((req, res) => {
       session: payload.session_id,
       secretHeader: describeSecret(req.headers),
       holdMs: plan.holdMs,
-      willRespond: plan.body ? "decision" : plan.status === 200 ? "empty" : plan.status,
+      response: plan.body ? "decision" : plan.status === 200 ? "empty 200" : String(plan.status),
       payload,
     });
 
@@ -93,9 +100,9 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(Number(values.port), "127.0.0.1", () => {
+server.listen(HOLD_SERVER_PORT, "127.0.0.1", () => {
   console.log(
-    `Hold server on http://127.0.0.1:${values.port} — mode ${config.mode}, ` +
+    `Hold server on http://127.0.0.1:${HOLD_SERVER_PORT} — mode ${config.mode}, ` +
       `Hold ${config.holdSeconds}s, question Hold ${config.questionHoldSeconds}s, ` +
       `secret ${config.secret ? "enforced" : "not enforced"}. Logging to ${holdServerLogPath}`,
   );

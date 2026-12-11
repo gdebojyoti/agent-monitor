@@ -32,7 +32,8 @@ Use Sessions normally, including in the scratch project. Run `node experiment/ma
 
 1. Open `D:\Work\agent-monitor-scratch` in its own VS Code window and trust the folder.
 2. In a terminal in this repo, start the Hold server. The `--mode` for each test is given below; restart the server to change it.
-3. Keep the server's console visible. Every line has a timestamp, so you can compare when the hook got the request, when it answered, and when VS Code showed a dialog.
+3. Make sure none of your allow rules (user, project or local settings) already cover the test commands, or no PermissionRequest fires.
+4. Keep the server's console visible. Every line has a timestamp, so you can compare when the hook got the request, when it answered, and when VS Code showed a dialog.
 
 ### a. Does VS Code show its own dialog while a PermissionRequest is Held?
 
@@ -47,7 +48,7 @@ Use Sessions normally, including in the scratch project. Run `node experiment/ma
 1. `node experiment/hold-server.mjs --mode fallthrough --hold 5 --question-hold 10`
 2. Prompt: `Use the AskUserQuestion tool to ask me which colour I prefer: Red, Green or Blue.`
 3. In the server log, look for `"event":"PreToolUse","tool":"AskUserQuestion"` and `"event":"PermissionRequest","tool":"AskUserQuestion"`.
-4. Repeat with `--mode allow`: does Claude carry on with "Red" without showing the question in VS Code? Try the two-sub-question prompt too.
+4. Repeat with `--mode allow`: does Claude carry on with "Red" without showing the question in VS Code? Try the two-sub-question prompt too. If step 3 showed a PermissionRequest for AskUserQuestion as well, `allow` mode answers that one with a plain allow, so note which response Claude Code acted on.
 
 ### c. Is an `http` hook posting to a closed port silent?
 
@@ -57,9 +58,9 @@ Use Sessions normally, including in the scratch project. Run `node experiment/ma
 4. Also check a non-2xx answer: `node experiment/hold-server.mjs --secret wrong-on-purpose`. Every hook gets a `401`. Is that silent too?
 5. Note whether `secretHeader` in the server log is `present`. It's only `present` if `AGENT_MONITOR_SECRET` is set in the environment VS Code was started from, so this also confirms that `allowedEnvVars` interpolation works.
 
-The answer decides ADR 0002: silent → mark it accepted; noisy → revise it to the command-hook fallback.
+The answer decides ADR 0002: silent → mark it accepted; noisy → revise it so Hold events use a `node` command hook instead.
 
-### d. What does the session link open?
+### d. What does the Session link open?
 
 Find recent session IDs (PowerShell):
 

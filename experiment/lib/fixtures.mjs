@@ -20,6 +20,10 @@ function fixtureName(payload) {
   if (TOOL_EVENTS.includes(event)) {
     parts.push(payload.tool_name);
     if (payload.agent_id) parts.push("subagent");
+    if (payload.permission_suggestions?.length) parts.push("suggestions");
+    const questions = payload.tool_name === "AskUserQuestion" ? payload.tool_input?.questions ?? [] : [];
+    if (questions.some((q) => q.multiSelect)) parts.push("multiselect");
+    if (questions.length > 1) parts.push(`${questions.length}-questions`);
   } else if (VARIANT_FIELD[event] && payload[VARIANT_FIELD[event]] !== undefined) {
     parts.push(payload[VARIANT_FIELD[event]]);
   }
@@ -55,12 +59,19 @@ function replacePath(text, from, to) {
   const pattern = new RegExp(`(?:\\b${letter}:|/${letter})[\\\\/]+${rest}(?![^\\\\/\\s"'\`])`, "gi");
 
   const [toDrive, ...toSegments] = to.split(/[\\/]+/).filter(Boolean);
-  return text.replace(pattern, (match) => {
+  const replaced = text.replace(pattern, (match) => {
     if (match.startsWith("/")) return `/${toDrive.replace(":", "").toLowerCase()}/${toSegments.join("/")}`;
     const separator = match.includes("/") ? "/" : "\\";
     return [toDrive, ...toSegments].join(separator);
   });
+
+  // Claude Code names project folders after the path with every non-alphanumeric
+  // character turned into "-", e.g. d:\Work\agent-monitor → d--Work-agent-monitor.
+  const encoded = new RegExp(`(?<=[\\\\/]|^)${escapeRegex(encodeProjectPath(from))}(?=-|[\\\\/]|$)`, "gi");
+  return replaced.replace(encoded, encodeProjectPath(to));
 }
+
+const encodeProjectPath = (p) => p.replace(/[^A-Za-z0-9]/g, "-");
 
 function sanitizeString(text, { homeDir, replacements }) {
   let result = replacePath(text, homeDir, HOME_PLACEHOLDER);

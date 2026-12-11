@@ -20,3 +20,8 @@ export const defaultScratchDir = path.join(path.dirname(repoDir), "agent-monitor
 export const fixturesDir = path.join(repoDir, "test", "fixtures", "hooks");
 
 export const HOLD_SERVER_PORT = 47821;
+
+// The spec's default Hold lengths. Scratch hook timeouts are these + 10s (ADR 0002).
+export const DEFAULT_HOLD_SECONDS = 20;
+export const DEFAULT_QUESTION_HOLD_SECONDS = 40;
+export const HOOK_TIMEOUT_MARGIN_SECONDS = 10;

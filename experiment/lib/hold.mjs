@@ -5,14 +5,12 @@ export const SECRET_HEADER = "x-agent-monitor-secret";
 
 const DENY_MESSAGE = "Denied by the Agent Monitor experiment hold server";
 
-const json = (value) => JSON.stringify(value);
-
 function permissionDecision(mode) {
   if (mode === "allow") {
-    return json({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
   }
   if (mode === "deny") {
-    return json({
+    return JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
         decision: { behavior: "deny", message: DENY_MESSAGE },
@@ -27,7 +25,7 @@ function questionDecision(mode, toolInput) {
     const answers = Object.fromEntries(
       toolInput.questions.map((q) => [q.question, q.options[0].label]),
     );
-    return json({
+    return JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "allow",
@@ -36,7 +34,7 @@ function questionDecision(mode, toolInput) {
     });
   }
   if (mode === "deny") {
-    return json({
+    return JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",

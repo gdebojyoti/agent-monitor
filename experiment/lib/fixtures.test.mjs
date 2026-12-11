@@ -170,3 +170,60 @@ test("reports nothing missing once every contract event has been captured", () =
 
   assert.deepEqual(missingEvents(records), []);
 });
+
+const question = (text, multiSelect) => ({
+  question: text,
+  header: "H",
+  options: [{ label: "A", description: "" }],
+  multiSelect,
+});
+
+test("keeps separate fixtures for single-select, multi-select and multi-question AskUserQuestion calls", () => {
+  const ask = (questions) => record({ hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions } });
+  const names = buildFixtures(
+    [
+      ask([question("One?", false)]),
+      ask([question("Two?", false)]),
+      ask([question("Many?", true)]),
+      ask([question("Sizes?", true), question("Shipping?", false)]),
+    ],
+    options,
+  ).map((f) => f.name);
+
+  assert.deepEqual(names, [
+    "PreToolUse-AskUserQuestion",
+    "PreToolUse-AskUserQuestion-multiselect",
+    "PreToolUse-AskUserQuestion-multiselect-2-questions",
+  ]);
+});
+
+test("keeps a separate fixture for a PermissionRequest that carries permission suggestions", () => {
+  const names = buildFixtures(
+    [
+      record({ hook_event_name: "PermissionRequest", tool_name: "Bash" }),
+      record({ hook_event_name: "PermissionRequest", tool_name: "Bash", permission_suggestions: [] }),
+      record({
+        hook_event_name: "PermissionRequest",
+        tool_name: "Bash",
+        permission_suggestions: [{ type: "addRules", behavior: "allow", destination: "localSettings" }],
+      }),
+    ],
+    options,
+  ).map((f) => f.name);
+
+  assert.deepEqual(names, ["PermissionRequest-Bash", "PermissionRequest-Bash-suggestions"]);
+});
+
+test("rewrites a replaced path in Claude Code's encoded project folder names too", () => {
+  const [{ payload }] = buildFixtures(
+    [
+      record({
+        hook_event_name: "SessionStart",
+        transcript_path: "C:\\Users\\deb\\.claude\\projects\\d--Work-agent-monitor\\abc.jsonl",
+      }),
+    ],
+    { ...options, replacements: [{ from: "D:\\Work", to: "C:\\work" }] },
+  );
+
+  assert.equal(payload.transcript_path, "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\abc.jsonl");
+});

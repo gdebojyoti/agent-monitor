@@ -15,7 +15,7 @@ Prompts to paste into a Claude Code Session opened on this folder:
 | AskUserQuestion (multi-select, two sub-questions) | `Use the AskUserQuestion tool to ask me two questions at once: which sizes I want (multi-select: Small, Medium, Large) and which shipping I want (Standard or Express).` |
 | PostToolUseFailure | `Use Bash to run: exit 3` |
 | SubagentStart / SubagentStop | `Use an Explore subagent to list the files in this folder.` |
-| Notification | Trigger a permission prompt and leave it unanswered for more than 10 seconds. |
+| Notification | Trigger a permission prompt and leave it unanswered for at least 10 seconds after VS Code shows it. With the Hold server running, that can be 30 seconds or more after the prompt starts. |
 | SessionEnd (clear) | Type `/clear`. |
 
 Delete this folder when the experiment is done (`node experiment/uninstall.mjs --delete-scratch`).
