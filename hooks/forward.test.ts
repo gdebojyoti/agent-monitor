@@ -97,8 +97,53 @@ describe("hook forwarding script", () => {
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
   });
 
+  describe("Holding a permission prompt", () => {
+    const env = () => ({ AGENT_MONITOR_SECRET: SECRET, AGENT_MONITOR_PORT: String(port) });
+
+    /** Resolves with the id of the first Hold to appear. */
+    const holdShown = () =>
+      new Promise<number>((resolve) => {
+        const unsubscribe = core.subscribe((snapshot) => {
+          const hold = snapshot.flatMap((b) => b.holds).find((h) => h.status === "held");
+          if (!hold) return;
+          unsubscribe();
+          resolve(hold.id);
+        });
+      });
+
+    it("prints the overlay's decision when the user answers in the overlay", async () => {
+      const shown = holdShown();
+      const result = runHook(fixture("PermissionRequest-Bash-suggestions"), env());
+      core.answerPermission(await shown, "allow");
+
+      expect(await result).toEqual({
+        code: 0,
+        stdout: '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}',
+        stderr: "",
+      });
+    });
+
+    it("prints nothing and exits 0 when the Hold Falls through", async () => {
+      await core.close();
+      core = createOverlayCore({ secret: SECRET, permissionHoldMs: 200 });
+      port = await core.listen(0);
+
+      const result = await runHook(fixture("PermissionRequest-Bash-suggestions"), env());
+
+      expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
+    });
+
+    it("prints nothing and exits 0 for a PermissionRequest for AskUserQuestion, which isn't Held", async () => {
+      const result = await runHook(fixture("PermissionRequest-AskUserQuestion"), env());
+
+      expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
+    });
+  });
+
   describe("against a stand-in overlay", () => {
-    // The overlay core sends no answers yet (Holds come in #5 and #6), so a stand-in plays the overlay.
+    // The overlay core doesn't Hold questions yet (#6), so a stand-in plays the overlay for those
+    // and for answers it would never give.
     const answer = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
     const servers: http.Server[] = [];
 

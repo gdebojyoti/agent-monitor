@@ -3,9 +3,16 @@
 
 export const DEFAULT_PORT = 47820;
 
+export const DEFAULT_PERMISSION_HOLD_SECONDS = 20;
+
+/** The longest Hold accepted. A longer one is more likely a typo than a wish. */
+const MAX_HOLD_SECONDS = 3600;
+
 export interface OverlayConfig {
   port: number;
   secret: string;
+  /** AGENT_MONITOR_HOLD_SECONDS: how long a permission prompt is Held before it Falls through. */
+  permissionHoldSeconds: number;
   /** AGENT_MONITOR_DEBUG=1: print each event the overlay receives to its terminal. */
   debug: boolean;
 }
@@ -29,5 +36,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ConfigResult {
     return { ok: false, problem: `AGENT_MONITOR_PORT must be a port number from 1 to 65535, not "${rawPort}".` };
   }
 
-  return { ok: true, config: { port, secret, debug: env.AGENT_MONITOR_DEBUG === "1" } };
+  const rawHold = env.AGENT_MONITOR_HOLD_SECONDS?.trim();
+  const permissionHoldSeconds = rawHold ? Number(rawHold) : DEFAULT_PERMISSION_HOLD_SECONDS;
+  if (!Number.isInteger(permissionHoldSeconds) || permissionHoldSeconds < 1 || permissionHoldSeconds > MAX_HOLD_SECONDS) {
+    return {
+      ok: false,
+      problem: `AGENT_MONITOR_HOLD_SECONDS must be a whole number of seconds from 1 to ${MAX_HOLD_SECONDS}, not "${rawHold}".`,
+    };
+  }
+
+  return { ok: true, config: { port, secret, permissionHoldSeconds, debug: env.AGENT_MONITOR_DEBUG === "1" } };
 }

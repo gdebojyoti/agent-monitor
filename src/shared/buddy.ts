@@ -54,15 +54,44 @@ export interface StepDetails {
   result: unknown;
 }
 
+/**
+ * A permission prompt waiting on the user. While it's "held", the overlay keeps the Session's
+ * PermissionRequest open and can answer it. Once the Hold expires it has "fallen-through": only
+ * VS Code can answer it, and it stays until the Session moves on.
+ */
+export interface PermissionHold {
+  /** Unique across all Buddies. Names the Hold when answering it. */
+  id: number;
+  toolName: string;
+  /** One line that suits the tool, as for a Step. */
+  summary: string;
+  /** The tool's input, with long text shortened as in a Step's details. */
+  input: unknown;
+  /** Whether Claude Code offered permission suggestions, which Always allow applies. */
+  canAlwaysAllow: boolean;
+  status: "held" | "fallen-through";
+  /** The Subagent that asked, or null if the Session asked itself. */
+  subagent: Subagent | null;
+}
+
+/** How the user answered a permission prompt in the overlay. */
+export type PermissionAnswer = "allow" | "deny" | "always-allow";
+
 export interface Buddy {
   sessionId: string;
   label: BuddyLabel;
   /** A colour from the fixed palette, stable for the Session's lifetime. */
   colour: string;
+  /** Needs you whenever the Buddy has a permission prompt, held or fallen through. */
   state: SessionState;
   /** The Session's latest Steps, oldest first, at most 200 of them. */
   steps: readonly Step[];
+  /** The Session's permission prompts waiting on the user, oldest first. */
+  holds: readonly PermissionHold[];
 }
 
-/** Buddies in the order their Sessions were first seen. */
+/**
+ * Buddies that need the user first, then the rest, each group in the order their Sessions were
+ * first seen.
+ */
 export type BuddySnapshot = readonly Buddy[];
