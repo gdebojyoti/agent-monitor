@@ -74,15 +74,17 @@ function DetailValue({ value }: { value: unknown }) {
 
 function StepDetailsView({ sessionId, step }: { sessionId: string; step: Step }) {
   const [details, setDetails] = useState<StepDetails | null | "loading">("loading");
+  // Depends on the Step itself, not just its id: a Subagent's start Step is updated in place
+  // when the Agent call that launched it finishes, and its details change with it.
   useEffect(() => {
     let active = true;
-    void window.agentMonitor.getStepDetails(sessionId, step.id).then((d) => {
-      if (active) setDetails(d);
+    void window.agentMonitor.getStepDetails(sessionId, step.id).then((fetched) => {
+      if (active) setDetails(fetched);
     });
     return () => {
       active = false;
     };
-  }, [sessionId, step.id]);
+  }, [sessionId, step]);
 
   if (details === "loading") return null;
   if (details === null) return <p className="step-details step-details__none">No longer available.</p>;
@@ -95,13 +97,13 @@ function StepDetailsView({ sessionId, step }: { sessionId: string; step: Step })
           <pre>{`${step.subagent.type || "unknown type"} (${step.subagent.id})`}</pre>
         </section>
       )}
-      {step.kind === "tool" && (
+      {(step.kind === "tool" || details.input !== null) && (
         <section>
           <h3>Input</h3>
           <DetailValue value={details.input} />
         </section>
       )}
-      {step.kind !== "subagent-start" && (
+      {(step.kind === "tool" || details.result !== null) && (
         <section>
           <h3>{resultHeading}</h3>
           <DetailValue value={details.result} />
@@ -116,23 +118,35 @@ function stepTitle(step: Step): string {
     case "tool":
       return step.name || "Unknown tool";
     case "subagent-start":
-      return `Subagent started: ${step.name || "unknown type"}`;
+      return `Subagent: ${step.name || "unknown type"}`;
     case "subagent-stop":
       return `Subagent finished: ${step.name || "unknown type"}`;
   }
 }
 
-function StepRow({ sessionId, step }: { sessionId: string; step: Step }) {
-  const [open, setOpen] = useState(false);
+function StepRow({
+  sessionId,
+  step,
+  open,
+  onToggle,
+}: {
+  sessionId: string;
+  step: Step;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const failed = step.outcome === "failed";
+  // A Subagent's own tool calls are indented under its start Step. Its start and finish
+  // are things the parent Session did, so they aren't.
+  const bySubagent = step.kind === "tool" && step.subagent !== null;
   return (
-    <li className={`step${failed ? " step--failed" : ""}${step.subagent ? " step--subagent" : ""}`}>
+    <li className={`step${failed ? " step--failed" : ""}${bySubagent ? " step--by-subagent" : ""}`}>
       <button
         type="button"
         className="step__line"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        title={step.subagent ? `By Subagent ${step.subagent.type || step.subagent.id}` : undefined}
+        onClick={onToggle}
+        title={bySubagent ? `By Subagent ${step.subagent!.type || step.subagent!.id}` : undefined}
       >
         <span className="step__mark" aria-label={failed ? "Failed" : "Succeeded"}>
           {failed ? "✕" : "✓"}
@@ -145,15 +159,35 @@ function StepRow({ sessionId, step }: { sessionId: string; step: Step }) {
   );
 }
 
-/** The Buddy's Steps, oldest first, scrolled to the newest and following new ones unless the user scrolled up. */
+function isScrolledToBottom(list: HTMLElement): boolean {
+  return list.scrollHeight - list.scrollTop - list.clientHeight < 4;
+}
+
+/**
+ * The Buddy's Steps, oldest first. The list starts at the newest Step and follows new ones while
+ * it's scrolled to the bottom and no Step is expanded, so a new Step never moves a Step being read.
+ */
 function StepList({ buddy }: { buddy: Buddy }) {
   const ref = useRef<HTMLOListElement>(null);
-  const followNewest = useRef(true);
+  const atBottom = useRef(true);
+  const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set());
+  const anyOpen = buddy.steps.some((step) => openIds.has(step.id));
   const newestId = buddy.steps.at(-1)?.id;
   useLayoutEffect(() => {
     const list = ref.current;
-    if (list && followNewest.current) list.scrollTop = list.scrollHeight;
+    if (!list) return;
+    if (atBottom.current && !anyOpen) list.scrollTop = list.scrollHeight;
+    // A Step that arrives while the list isn't following can leave it short of the bottom.
+    else atBottom.current = isScrolledToBottom(list);
+    // Only a new Step should scroll the list, not closing an expanded one.
   }, [newestId]);
+
+  const toggle = (stepId: number) =>
+    setOpenIds((open) => {
+      const next = new Set(open);
+      if (!next.delete(stepId)) next.add(stepId);
+      return next;
+    });
 
   if (buddy.steps.length === 0) return <p className="steps steps--empty">No Steps yet.</p>;
   return (
@@ -161,13 +195,16 @@ function StepList({ buddy }: { buddy: Buddy }) {
       className="steps"
       ref={ref}
       aria-label={`Steps of ${buddy.label.folder || "this Session"}`}
-      onScroll={(e) => {
-        const list = e.currentTarget;
-        followNewest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 4;
-      }}
+      onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
     >
       {buddy.steps.map((step) => (
-        <StepRow key={step.id} sessionId={buddy.sessionId} step={step} />
+        <StepRow
+          key={step.id}
+          sessionId={buddy.sessionId}
+          step={step}
+          open={openIds.has(step.id)}
+          onToggle={() => toggle(step.id)}
+        />
       ))}
     </ol>
   );

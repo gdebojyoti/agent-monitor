@@ -32,6 +32,23 @@ export function createStepLog(): StepLog {
     record(payload, subagent) {
       const draft = describeStep(payload, subagent);
       if (!draft) return false;
+
+      // The Agent call that launched a Subagent is shown on the Subagent's start Step, which is
+      // where its Steps begin. The call finishes after SubagentStart, and for a foreground
+      // Subagent only after SubagentStop, so the start Step is updated where it stands.
+      const launched = launchedSubagentId(payload);
+      const startIndex = launched
+        ? steps.findIndex((s) => s.kind === "subagent-start" && s.subagent?.id === launched)
+        : -1;
+      if (startIndex !== -1) {
+        const start = steps[startIndex]!;
+        const next = [...steps];
+        next[startIndex] = Object.freeze({ ...start, summary: draft.step.summary, outcome: draft.step.outcome });
+        details.set(start.id, draft.details);
+        steps = Object.freeze(next);
+        return true;
+      }
+
       const step: Step = Object.freeze({ id: nextId++, ...draft.step });
       if (step.subagent) Object.freeze(step.subagent);
       details.set(step.id, draft.details);
@@ -45,6 +62,16 @@ export function createStepLog(): StepLog {
     },
   };
 }
+
+/** The id of the Subagent a finished Agent call launched, or null if the event isn't one. */
+function launchedSubagentId(payload: Record<string, unknown>): string | null {
+  if (payload.hook_event_name !== "PostToolUse" || !SUBAGENT_TOOLS.has(String(payload.tool_name))) return null;
+  const response = payload.tool_response;
+  return isRecord(response) && typeof response.agentId === "string" && response.agentId ? response.agentId : null;
+}
+
+/** The tools that launch a Subagent. Agent, or Task in older versions of Claude Code. */
+const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
 
 /** The Step an event describes, before it's given an id, or null if it describes none. */
 function describeStep(

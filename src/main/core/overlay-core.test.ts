@@ -147,11 +147,12 @@ describe("overlay core", () => {
       expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
     });
 
-    it("records a Subagent's start, tool calls and stop as Steps on its parent's Buddy", async () => {
+    it("records a background Subagent's start, tool calls and stop as Steps on its parent's Buddy", async () => {
+      // A background Agent call finishes as soon as its Subagent has started.
       await post(fixture("SessionStart-startup", session));
       await post(fixture("UserPromptSubmit", session));
-      await post(fixture("PostToolUse-Agent", session));
       await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-Agent", session));
       await post(fixture("PostToolUse-PowerShell-subagent", session));
       await post(fixture("SubagentStop-general-purpose", session));
 
@@ -159,8 +160,8 @@ describe("overlay core", () => {
       const [buddy, ...others] = core.getBuddies();
       expect(others).toEqual([]);
       expect(buddy!.steps.map(({ id: _, ...step }) => step)).toEqual([
-        { kind: "tool", name: "Agent", summary: "Check npm version", outcome: "succeeded", subagent: null },
-        { kind: "subagent-start", name: "general-purpose", summary: "", outcome: "succeeded", subagent },
+        // The Agent call that launched the Subagent is shown on its start Step, not as a Step of its own.
+        { kind: "subagent-start", name: "general-purpose", summary: "Check npm version", outcome: "succeeded", subagent },
         { kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
         {
           kind: "subagent-stop",
@@ -170,12 +171,46 @@ describe("overlay core", () => {
           subagent,
         },
       ]);
-      const [, start, , stop] = buddy!.steps;
-      expect(core.getStepDetails("parent", start!.id)).toEqual({ input: null, result: null });
+      const [start, , stop] = buddy!.steps;
+      const agentCall = fixture("PostToolUse-Agent");
+      expect(core.getStepDetails("parent", start!.id)).toEqual({
+        input: agentCall.tool_input,
+        result: agentCall.tool_response,
+      });
       expect(core.getStepDetails("parent", stop!.id)).toEqual({
         input: null,
         result: "`npm --version` printed **11.12.1**.",
       });
+    });
+
+    it("shows a foreground Subagent's Agent call on its start Step, though the call finishes last", async () => {
+      // Recorded from one foreground run: the Agent call finishes after its Subagent stops.
+      const ofSubagent = { ...session, agent_id: "aa03f64560a9a650a" };
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("SubagentStart-general-purpose", ofSubagent));
+      await post(fixture("PostToolUse-PowerShell-subagent", ofSubagent));
+      await post(fixture("SubagentStop-general-purpose", ofSubagent));
+      await post(fixture("PostToolUse-Agent-foreground", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+        ["subagent-start", "general-purpose", "Run npm --version"],
+        ["tool", "PowerShell", "npm --version"],
+        ["subagent-stop", "general-purpose", "`npm --version` printed **11.12.1**."],
+      ]);
+      const start = core.getBuddies()[0]!.steps[0]!;
+      expect(core.getStepDetails("parent", start.id)?.result).toMatchObject({
+        status: "completed",
+        agentId: "aa03f64560a9a650a",
+      });
+    });
+
+    it("records an Agent call as a Step of its own if its Subagent's start wasn't seen", async () => {
+      // For example, when the overlay was started while the Subagent was running.
+      await post(fixture("PostToolUse-Agent-foreground", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+        ["tool", "Agent", "Run npm --version"],
+      ]);
     });
 
     it("records no Step for the SubagentStop that follows every Stop", async () => {
