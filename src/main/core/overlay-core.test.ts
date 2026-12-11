@@ -365,6 +365,18 @@ describe("overlay core", () => {
       expect((await post(fixture("UserPromptSubmit", { session_id: "odd" }))).status).toBe(200);
     });
 
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+      "keeps a valid, sendable state for an event named %s",
+      async (event) => {
+        await post(fixture("SessionStart-startup", { session_id: "s" }));
+        await post(fixture("SessionStart-startup", { session_id: "s", hook_event_name: event }));
+
+        expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+        // Electron sends snapshots with the structured clone algorithm.
+        expect(() => structuredClone(core.getBuddies())).not.toThrow();
+      },
+    );
+
     it("answers 404 to anything but a POST under /hooks", async () => {
       expect((await post(fixture("SessionStart-startup"), { pathname: "/other" })).status).toBe(404);
       expect((await post(fixture("SessionStart-startup"), { method: "GET" })).status).toBe(404);

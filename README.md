@@ -32,7 +32,7 @@ The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another p
 
 Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it, keeping any hooks you already have. User-level settings apply to every project. The overlay never edits this file for you.
 
-In the SessionStart hook, replace `C:\\path\\to\\agent-monitor` with where this repo is on your machine. In JSON, each backslash is written twice. To print the path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`.
+In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\agent-monitor\\hooks\\forward.mjs`, with the full path to `hooks\forward.mjs` in this repo on your machine. In JSON, each backslash is written twice. To print that full path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`. It prints something like `D:\\Work\\agent-monitor\\hooks\\forward.mjs`.
 
 ```json
 {

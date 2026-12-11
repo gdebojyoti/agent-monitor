@@ -23,15 +23,18 @@ export const BUDDY_PALETTE: readonly string[] = [
   "#ef4444", // red
 ];
 
-/** The Session state each event moves a Buddy to (spec #1, "Session state model"). */
-const STATE_AFTER: Partial<Record<string, SessionState>> = {
-  SessionStart: "idle",
-  UserPromptSubmit: "working",
-  PostToolUse: "working",
-  PostToolUseFailure: "working",
-  Stop: "idle",
-  SessionEnd: "ended",
-};
+/**
+ * The Session state each event moves a Buddy to (spec #1, "Session state model").
+ * A Map, so an event name such as "constructor" finds nothing rather than an Object property.
+ */
+const STATE_AFTER: ReadonlyMap<string, SessionState> = new Map([
+  ["SessionStart", "idle"],
+  ["UserPromptSubmit", "working"],
+  ["PostToolUse", "working"],
+  ["PostToolUseFailure", "working"],
+  ["Stop", "idle"],
+  ["SessionEnd", "ended"],
+]);
 
 /**
  * A Buddy first seen on an event that sets no state (a Subagent or Notification
@@ -159,7 +162,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
         buddy = { ...buddy, label: { ...buddy.label, prompt } };
       }
     }
-    const state = STATE_AFTER[event];
+    const state = STATE_AFTER.get(event);
     if (state) buddy = { ...buddy, state };
     session.buddy = freezeBuddy(buddy);
 
