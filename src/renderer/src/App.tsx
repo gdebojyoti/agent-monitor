@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Buddy, BuddySnapshot, SessionState, Step, StepDetails } from "../../shared/buddy";
 
 const STATE_TEXT: Record<SessionState, string> = {
@@ -72,16 +72,42 @@ function DetailValue({ value }: { value: unknown }) {
   return <pre>{asText(value)}</pre>;
 }
 
+const DETAILS_FAILED = <p className="step-details step-details__none">Couldn't show these details.</p>;
+
+/**
+ * Keeps a Step whose details can't be drawn (for example, too deeply nested to format) from
+ * taking the whole overlay down with it: React removes everything above an uncaught render error.
+ */
+class StepDetailsBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error("Agent Monitor: couldn't show a Step's details", error);
+  }
+  render() {
+    return this.state.failed ? DETAILS_FAILED : this.props.children;
+  }
+}
+
 function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step: Step; onShown: () => void }) {
-  const [details, setDetails] = useState<StepDetails | null | "loading">("loading");
+  const [details, setDetails] = useState<StepDetails | null | "loading" | "failed">("loading");
   // Fetched again only when the Step's details change, as a Subagent's start Step's do when the
   // Agent call that launched it finishes. Not on every snapshot: each one brings a new copy of
   // every Step, and an expanded Step's details can be large.
   useEffect(() => {
     let active = true;
-    void window.agentMonitor.getStepDetails(sessionId, step.id).then((fetched) => {
-      if (active) setDetails(fetched);
-    });
+    window.agentMonitor.getStepDetails(sessionId, step.id).then(
+      (fetched) => {
+        if (active) setDetails(fetched);
+      },
+      // Fetching fails if the main process can't send the details, such as ones nested too deeply to copy.
+      (error: unknown) => {
+        console.error("Agent Monitor: couldn't fetch a Step's details", error);
+        if (active) setDetails("failed");
+      },
+    );
     return () => {
       active = false;
     };
@@ -92,6 +118,7 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
   }, [details]);
 
   if (details === "loading") return null;
+  if (details === "failed") return DETAILS_FAILED;
   if (details === null) return <p className="step-details step-details__none">No longer available.</p>;
   const resultHeading = step.kind === "subagent-stop" ? "Last message" : step.outcome === "failed" ? "Error" : "Result";
   return (
@@ -161,7 +188,11 @@ function StepRow({
         <span className="step__name">{stepTitle(step)}</span>
         {step.summary && <span className="step__summary">{step.summary}</span>}
       </button>
-      {open && <StepDetailsView sessionId={sessionId} step={step} onShown={onDetailsShown} />}
+      {open && (
+        <StepDetailsBoundary>
+          <StepDetailsView sessionId={sessionId} step={step} onShown={onDetailsShown} />
+        </StepDetailsBoundary>
+      )}
     </li>
   );
 }
