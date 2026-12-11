@@ -1,0 +1,18 @@
+{
+  "session_id": "9fd9bd18-068a-4ac1-a39d-8c5596660f84",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\9fd9bd18-068a-4ac1-a39d-8c5596660f84.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\495309175528\\scratchpad",
+  "prompt_id": "51f5aae8-0cb3-48e9-9eed-28d6c78d0174",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Skill",
+  "tool_input": {
+    "skill": "mattpocock-skills:pr",
+    "args": "PR for branch 2-hook-payload-experiment → main, issue #2 (experiment tooling; issue stays open since the human run isn't done)"
+  },
+  "tool_use_id": "toolu_01CHakeAPnrrxKDodDQE5KcY"
+}

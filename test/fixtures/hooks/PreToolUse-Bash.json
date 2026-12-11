@@ -1,0 +1,18 @@
+{
+  "session_id": "9fd9bd18-068a-4ac1-a39d-8c5596660f84",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\9fd9bd18-068a-4ac1-a39d-8c5596660f84.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\495309175528\\scratchpad",
+  "prompt_id": "14ef82fc-80d4-4375-a92d-33db2a1b825f",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node -e 'const fs=require(\"fs\");const a=JSON.parse(fs.readFileSync(process.argv[1]));const b=JSON.parse(fs.readFileSync(process.argv[2]));delete a.hooks;console.log(JSON.stringify(a)===JSON.stringify(b)?\"other settings unchanged\":\"DIFFERENT\");console.log(\"backup has hooks:\", \"hooks\" in b)' \"$HOME/.claude/settings.json\" \"$HOME/.claude/settings.json.bak-agent-monitor-experiment\"; ls -A /c/work/agent-monitor-scratch /c/work/agent-monitor-scratch/.claude; ls -la ~/.claude/agent-monitor-experiment/; tail -n 3 ~/.claude/agent-monitor-experiment/events.jsonl 2>/dev/null | cut -c1-200",
+    "description": "Verify settings and scratch project after install"
+  },
+  "tool_use_id": "toolu_019NWq2vH9xc8ff3Z9yaovTE"
+}

@@ -32,6 +32,7 @@ if (values.check) process.exit(0);
 
 const fixtures = buildFixtures(records, {
   homeDir: os.homedir(),
+  userName: os.userInfo().username,
   replacements: [{ from: path.dirname(repoDir), to: "C:\\work" }],
 });
 

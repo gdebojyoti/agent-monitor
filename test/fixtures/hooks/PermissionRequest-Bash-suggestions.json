@@ -1,0 +1,30 @@
+{
+  "session_id": "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\95364cf8-80ba-42fc-84ba-670d5c5be3f3.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\394480783182\\scratchpad",
+  "prompt_id": "2b2fced7-9b89-4834-8129-5e5cf40d83e5",
+  "permission_mode": "default",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "exit 3",
+    "description": "Exit with status 3 to trigger a tool failure"
+  },
+  "permission_suggestions": [
+    {
+      "type": "addRules",
+      "rules": [
+        {
+          "toolName": "Bash",
+          "ruleContent": "exit 3"
+        }
+      ],
+      "behavior": "allow",
+      "destination": "localSettings"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "session_id": "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\95364cf8-80ba-42fc-84ba-670d5c5be3f3.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\394480783182\\scratchpad",
+  "prompt_id": "0964c955-fe07-4af5-9a81-e25fd68d95ed",
+  "permission_mode": "default",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "exit 3",
+    "description": "Exit with status 3 to trigger a tool failure"
+  },
+  "tool_use_id": "toolu_01WvGvtTTocaKeFMMyz3eTn5",
+  "error": "Exit code 3\n\n\n(Bash returned no output)",
+  "is_interrupt": false,
+  "duration_ms": 84
+}

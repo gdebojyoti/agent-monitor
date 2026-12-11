@@ -227,3 +227,30 @@ test("rewrites a replaced path in Claude Code's encoded project folder names too
 
   assert.equal(payload.transcript_path, "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\abc.jsonl");
 });
+
+test("leaves an empty variant out of the name", () => {
+  const names = buildFixtures(
+    [record({ hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "" })],
+    options,
+  ).map((f) => f.name);
+
+  assert.deepEqual(names, ["SubagentStop"]);
+});
+
+test("replaces the user name where it stands alone, as in ls -l output", () => {
+  const [{ payload }] = buildFixtures(
+    [record({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_response: { stdout: "-rw-r--r-- 1 deb 197609 12 Dec 11 x.txt\ndebug.log" } })],
+    { ...options, userName: "deb" },
+  );
+
+  assert.equal(payload.tool_response.stdout, "-rw-r--r-- 1 user 197609 12 Dec 11 x.txt\ndebug.log");
+});
+
+test("rewrites encoded project folder names in prose too", () => {
+  const [{ payload }] = buildFixtures(
+    [record({ hook_event_name: "Stop", last_assistant_message: "folder names (`d--Work-…`) and d--Work-agent-monitor" })],
+    { ...options, replacements: [{ from: "D:\\Work", to: "C:\\work" }] },
+  );
+
+  assert.equal(payload.last_assistant_message, "folder names (`C--work-…`) and C--work-agent-monitor");
+});

@@ -24,7 +24,7 @@ function fixtureName(payload) {
     const questions = payload.tool_name === "AskUserQuestion" ? payload.tool_input?.questions ?? [] : [];
     if (questions.some((q) => q.multiSelect)) parts.push("multiselect");
     if (questions.length > 1) parts.push(`${questions.length}-questions`);
-  } else if (VARIANT_FIELD[event] && payload[VARIANT_FIELD[event]] !== undefined) {
+  } else if (VARIANT_FIELD[event] && payload[VARIANT_FIELD[event]]) {
     parts.push(payload[VARIANT_FIELD[event]]);
   }
   return parts.map(safeForFilename).join("-");
@@ -67,16 +67,17 @@ function replacePath(text, from, to) {
 
   // Claude Code names project folders after the path with every non-alphanumeric
   // character turned into "-", e.g. d:\Work\agent-monitor → d--Work-agent-monitor.
-  const encoded = new RegExp(`(?<=[\\\\/]|^)${escapeRegex(encodeProjectPath(from))}(?=-|[\\\\/]|$)`, "gi");
+  const encoded = new RegExp(`(?<![A-Za-z0-9])${escapeRegex(encodeProjectPath(from))}(?=-|[\\\\/]|$)`, "gi");
   return replaced.replace(encoded, encodeProjectPath(to));
 }
 
 const encodeProjectPath = (p) => p.replace(/[^A-Za-z0-9]/g, "-");
 
-function sanitizeString(text, { homeDir, replacements }) {
+function sanitizeString(text, { homeDir, replacements, userName }) {
   let result = replacePath(text, homeDir, HOME_PLACEHOLDER);
   for (const { from, to } of replacements) result = replacePath(result, from, to);
   result = result.replace(ANY_HOME, "$1user");
+  if (userName) result = result.replace(new RegExp(`(?<![\\w.-])${escapeRegex(userName)}(?![\\w.-])`, "g"), "user");
   result = result.replace(EMAIL, "user@example.com");
   for (const pattern of SECRET_VALUES) {
     result = result.replace(pattern, (match, prefix) => (typeof prefix === "string" ? prefix : "") + REDACTED);
@@ -97,7 +98,7 @@ function sanitize(value, options, key = "") {
 
 /**
  * @param {{ receivedAt: string, payload: object }[]} records lines of events.jsonl
- * @param {{ homeDir: string, replacements: { from: string, to: string }[] }} options
+ * @param {{ homeDir: string, replacements: { from: string, to: string }[], userName?: string }} options
  * @returns {{ name: string, payload: object }[]}
  */
 export function buildFixtures(records, options) {
