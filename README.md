@@ -1,49 +1,129 @@
-# Project brief: Agent Monitor (Windows 11)
+# Agent Monitor
 
-I want to build a small always-on-top desktop overlay that shows what my Claude Code agents are doing, so I don't have to keep switching back to VS Code. This is the starting brief. **Don't write any code or scaffold anything yet.** First we'll plan and settle the design together.
+A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
 
-## About me
-- Lead front-end developer, 11+ years, React + TypeScript. Limited back-end experience.
-- On **Windows 11** (not macOS). I run Claude Code agents inside VS Code, often several at once.
+The overlay learns about Sessions from Claude Code hooks, which post each event to a local server inside the overlay. Nothing about your Sessions is written to disk: restarting the overlay starts with no Buddies, and a Session already running gets its Buddy back as soon as it does anything.
 
-## What the tool should do
-1. Sit in the top-right corner of the screen, always on top, small and unobtrusive.
-2. Show one little "buddy" per active Claude Code agent/session.
-3. Clicking a buddy shows what that agent is doing, step by step.
-4. If an agent needs permission, I can click Allow/Deny right in the overlay.
-5. If an agent asks me a question, I can answer it from the overlay.
-6. An arrow button jumps me back to that agent's VS Code window/tab.
-7. I can cross off (dismiss) a session once it's done.
+## Requirements
 
-## Proposed architecture (from an earlier conversation; please challenge it)
-1. **Claude Code hooks** (registered in user-level settings so they apply to every project) run a small Node script on events such as SessionStart, PreToolUse, PermissionRequest, PostToolUse, Notification, Stop, SessionEnd. The script forwards the hook's JSON to the overlay app over localhost.
-2. **Overlay app**: Electron or Tauri (not decided). Frameless, transparent, always-on-top window. React UI. It runs a local server and keeps a map of `session_id → agent state`.
-3. **Answering back**: for decision events, the hook script waits for my click in the overlay, then prints the decision JSON and exits. Claude Code waits for the hook up to its timeout.
-4. **Step-by-step view**: built from incoming hook events and/or by reading the session transcript file at `transcript_path`.
-5. **Jump back**: bring the right VS Code window forward (`cwd` tells us which project). Focusing the exact Claude tab probably needs a small companion VS Code extension.
+- Windows 11.
+- Node 24, on the `PATH` that VS Code sees. Claude Code runs the overlay's SessionStart hook with `node`.
+- The Claude Code extension for VS Code.
 
-## Facts from the hooks docs (https://code.claude.com/docs/en/hooks, read 2026-12-11; re-verify, things change)
-- Hook input includes `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`. Tool events add `tool_name`, `tool_input`, `tool_use_id`.
-- Hooks fire wherever Claude Code runs, including IDE extensions.
-- **PermissionRequest** fires when a tool call needs a permission decision. It returns `hookSpecificOutput.decision` with `behavior: "allow" | "deny"` (plus optional `updatedInput`, `updatedPermissions`, `message`, `interrupt`). Exit code 2 is NOT a decision on this event.
-- **PreToolUse** can return `permissionDecision: "allow" | "deny" | "ask" | "defer"`. It fires on every tool call, so PermissionRequest seems the better fit for Allow/Deny.
-- **Answering AskUserQuestion**: in PreToolUse, return `"allow"` with `updatedInput` that echoes the original `questions` and adds an `answers` map (question text → chosen label; multi-select labels joined with commas).
-- Default timeout for command/http hooks is 600s, configurable per hook via `timeout`.
-- Notification has a `permission_prompt` type, but it's sent only after a permission prompt has waited about 6 seconds.
-- There is also an `http` hook type. I haven't confirmed its request/response format.
-- Windows: shell-form hooks run in Git Bash if installed, otherwise PowerShell. Without Git Bash, a failing shell-form PreToolUse/PermissionRequest hook can block the action. Running `node <script>` via exec form (`command` + `args`) may avoid this.
+## Setup
 
-## Known unknowns (need answers or experiments before committing)
-1. While a PermissionRequest hook is waiting on the overlay, does VS Code also show its own permission dialog, or only after the hook gives up? What happens if I answer in VS Code first?
-2. Can a specific Claude Code panel/tab inside VS Code be focused from outside? If agents run in the integrated terminal instead, can a companion extension find and show the right terminal for a `session_id`?
-3. Should the hook use the `http` hook type (post directly to the overlay) or a command script?
-4. Electron vs Tauri on Windows 11 (size, always-on-top behaviour, transparency, my familiarity).
-5. Fail-safe: if the overlay isn't running, the hook must exit quickly without a decision so Claude Code's normal prompt takes over and agents never hang.
+### 1. Choose a shared secret
 
-## Suggested first experiment (don't do it yet, just keep it in mind)
-A hook that appends every event's JSON to a log file, so we can see the real data before designing the UI.
+The overlay only accepts requests that carry a shared secret. This keeps out web pages, other users' programs, and any program that doesn't know the secret. It isn't a wall against programs running as you: any of them can read your user environment variables, and with the secret they could send the overlay fake Sessions. Set it once as a **user** environment variable, so that both VS Code and the overlay can read it. In PowerShell:
 
-## How I want to work
-- Plan first, code later, and only when I say so.
-- Don't state things as fact unless you've verified them (docs or testing). Say when you're unsure.
-- Number options when you give me choices.
+```powershell
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+[Environment]::SetEnvironmentVariable("AGENT_MONITOR_SECRET", [Convert]::ToBase64String($bytes), "User")
+```
+
+Then **quit and restart VS Code** completely (all windows), and open a new terminal. Programs only read environment variables when they start.
+
+### 2. Optional: change the port
+
+The overlay listens on `127.0.0.1:47820`, and only on loopback. To use another port, set `AGENT_MONITOR_PORT` in the same way, and change `47820` to that port in every URL in the hook settings below. Claude Code doesn't fill in environment variables in hook URLs, so the port has to be written into them. The SessionStart hook reads `AGENT_MONITOR_PORT` itself.
+
+### 3. Add the hooks to your user-level Claude Code settings
+
+Open `%USERPROFILE%\.claude\settings.json` and merge this `hooks` block into it, keeping any hooks you already have. User-level settings apply to every project. The overlay never edits this file for you.
+
+In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\agent-monitor\\hooks\\forward.mjs`, with the full path to `hooks\forward.mjs` in this repo on your machine. In JSON, each backslash is written twice. To print that full path ready to paste, run this from the repo in PowerShell: `(Resolve-Path hooks\forward.mjs).Path.Replace('\', '\\')`. It prints something like `D:\\Work\\agent-monitor\\hooks\\forward.mjs`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["C:\\path\\to\\agent-monitor\\hooks\\forward.mjs"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/UserPromptSubmit",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/Stop",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/SessionEnd",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- **SessionStart is a `command` hook.** Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code runs [hooks/forward.mjs](hooks/forward.mjs), which posts the event to the overlay. It reads the secret and port from its own environment. It prints nothing and exits 0 if the overlay isn't running, so your Session isn't held up. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
+- **The other events are `http` hooks.** `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
+- These events only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
+- Hooks are read when a Session starts, so start **new** Sessions after changing them.
+
+### 4. Install and run
+
+```
+npm install
+npm run dev
+```
+
+`npm run dev` starts the overlay with hot reload. To run a production build instead, use `npm run build`, then `npm start`. Stop the overlay with Ctrl+C in its terminal.
+
+To see each event the overlay receives, set `AGENT_MONITOR_DEBUG=1` before starting it (in PowerShell: `$env:AGENT_MONITOR_DEBUG = "1"; npm run dev`). It prints one line per event to the terminal, such as `17:31:02.118 SessionStart 9ffb66ad source=startup → idle`. It prints the event, the start of the Session ID and what the event did, never prompts or tool data, and writes nothing to disk.
+
+If the overlay can't start, it shows a message saying why. The usual causes are a missing `AGENT_MONITOR_SECRET` (restart the terminal after step 1) or a port that's already in use.
+
+## Development
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Run the overlay with hot reload. |
+| `npm run typecheck` | Typecheck the main-process and renderer code. |
+| `npm test` | Run the tests for the overlay core and the hook script (Vitest). |
+| `npm run test:experiment` | Run the tests for the hook experiment tooling in `experiment/`. |
+
+The code is laid out as follows:
+
+- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry and the Buddy snapshot, and no Electron imports. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses and Buddy snapshots.
+- `src/main/index.ts` is the **Electron shell**. It creates the window and sends Buddy snapshots to the renderer over IPC.
+- `src/preload/` exposes that IPC to the renderer as `window.agentMonitor`.
+- `src/renderer/` is the React UI.
+- `src/shared/` holds the types that the main process and the renderer share.
+- `hooks/forward.mjs` is the **hook script** that Claude Code runs for SessionStart. It's plain Node with no dependencies, run from the repo rather than built. Its tests run it as a child process against the real server and against a closed port.

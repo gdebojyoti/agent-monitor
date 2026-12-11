@@ -1,0 +1,451 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { BuddySnapshot } from "../../shared/buddy";
+import {
+  BUDDY_PALETTE,
+  createOverlayCore,
+  SECRET_HEADER,
+  type DebugEntry,
+  type OverlayCore,
+} from "./overlay-core";
+
+const SECRET = "test-secret";
+const fixturesDir = path.resolve(__dirname, "../../../test/fixtures/hooks");
+
+type Payload = Record<string, unknown>;
+
+function fixture(name: string, overrides: Payload = {}): Payload {
+  const raw = JSON.parse(fs.readFileSync(path.join(fixturesDir, `${name}.json`), "utf8")) as Payload;
+  return { ...raw, ...overrides };
+}
+
+let core: OverlayCore;
+let baseUrl: string;
+
+beforeEach(async () => {
+  core = createOverlayCore({ secret: SECRET });
+  const port = await core.listen(0);
+  baseUrl = `http://127.0.0.1:${port}`;
+});
+
+afterEach(async () => {
+  await core.close();
+});
+
+async function post(
+  payload: Payload | string,
+  options: { secret?: string | undefined; pathname?: string; method?: string } = {},
+) {
+  const secret = "secret" in options ? options.secret : SECRET;
+  const event = typeof payload === "string" ? "Unknown" : String(payload.hook_event_name);
+  const { pathname = `/hooks/${event}`, method = "POST" } = options;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (secret !== undefined) headers[SECRET_HEADER] = secret;
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const res = await fetch(baseUrl + pathname, { method, headers, body: method === "GET" ? undefined : body });
+  return { status: res.status, body: await res.text() };
+}
+
+describe("overlay core", () => {
+  it("creates an Idle Buddy labelled with the folder name on SessionStart", async () => {
+    const res = await post(fixture("SessionStart-startup"));
+
+    expect(res).toEqual({ status: 200, body: "" });
+    expect(core.getBuddies()).toEqual([
+      {
+        sessionId: "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+        label: { folder: "agent-monitor", prompt: null },
+        colour: expect.any(String),
+        state: "idle",
+      },
+    ] satisfies BuddySnapshot);
+  });
+
+  it("moves a Buddy through Idle → Working → Idle → Ended as its Session is used", async () => {
+    const session = { session_id: "session-a" };
+    const states: string[] = [];
+    const record = () => states.push(core.getBuddies().map((b) => b.state).join());
+
+    await post(fixture("SessionStart-startup", session));
+    record();
+    await post(fixture("UserPromptSubmit", session));
+    record();
+    await post(fixture("Stop", session));
+    record();
+    await post(fixture("SessionEnd-other", session));
+    record();
+
+    expect(states).toEqual(["idle", "working", "idle", "ended"]);
+  });
+
+  const allFixtures = fs
+    .readdirSync(fixturesDir)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.replace(/\.json$/, ""));
+
+  // A SubagentStop for an unknown Session can't have had its SubagentStart seen, and a
+  // SessionEnd for an unknown Session has nothing left to show, so both are ignored (below).
+  const fixturesThatCreateABuddy = allFixtures.filter(
+    (name) => !name.startsWith("SubagentStop") && !name.startsWith("SessionEnd"),
+  );
+
+  it.each(["SessionEnd-other", "SessionEnd-clear"])(
+    "creates no Buddy for a Session first seen on its %s",
+    async (name) => {
+      // The VS Code extension ends a Session that was opened but never prompted,
+      // and the overlay sees nothing from it before that.
+      const res = await post(fixture(name, { session_id: "never-used" }));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies()).toEqual([]);
+    },
+  );
+
+  it.each(fixturesThatCreateABuddy)("creates a Buddy for an unknown Session on %s", async (name) => {
+    await post(fixture(name, { session_id: "unknown-session" }));
+
+    expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["unknown-session"]);
+  });
+
+  it("shows a Buddy first seen on a tool call as Working", async () => {
+    await post(fixture("PostToolUse-Read", { session_id: "one" }));
+    await post(fixture("PostToolUseFailure-Bash", { session_id: "two" }));
+
+    expect(core.getBuddies().map((b) => b.state)).toEqual(["working", "working"]);
+  });
+
+  describe("Subagents", () => {
+    const session = { session_id: "parent" };
+
+    it("ignores the SubagentStop that follows every Stop, which has no SubagentStart", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("Stop", session));
+      const res = await post(fixture("SubagentStop", session));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+    });
+
+    it("creates no Buddy for a SubagentStop whose SubagentStart wasn't seen", async () => {
+      await post(fixture("SubagentStop", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies()).toEqual([]);
+    });
+
+    it("keeps a Subagent's events on its parent Session's Buddy", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-PowerShell-subagent", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
+    });
+  });
+
+  it("keeps one Buddy per Session, in the order Sessions were first seen", async () => {
+    await post(fixture("SessionStart-startup", { session_id: "first" }));
+    await post(fixture("SessionStart-startup", { session_id: "second" }));
+    await post(fixture("UserPromptSubmit", { session_id: "first" }));
+
+    expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+      ["first", "working"],
+      ["second", "idle"],
+    ]);
+  });
+
+  describe("label", () => {
+    const session = { session_id: "labelled" };
+    const prompt = (text: string) => post(fixture("UserPromptSubmit", { ...session, prompt: text }));
+    const label = () => core.getBuddies()[0]?.label;
+
+    it("adds the start of the first prompt, without IDE context, to the folder name", async () => {
+      await post(fixture("SessionStart-startup", session));
+      // The recorded prompt starts with an <ide_opened_file> block, then the user's text.
+      await post(fixture("UserPromptSubmit", session));
+
+      expect(label()).toEqual({ folder: "agent-monitor", prompt: "push the branch and open a PR Will I be…" });
+    });
+
+    it("keeps a short first prompt whole", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await prompt("fix the tests");
+
+      expect(label()).toEqual({ folder: "agent-monitor", prompt: "fix the tests" });
+    });
+
+    it("keeps the first prompt when later prompts arrive", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await prompt("first prompt");
+      await post(fixture("Stop", session));
+      await prompt("second prompt");
+
+      expect(label()?.prompt).toBe("first prompt");
+    });
+
+    it("waits for a prompt with text of its own if the first one is only IDE context", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await prompt("<ide_selection>const a = 1;</ide_selection>\n  ");
+      await prompt("rename a to b");
+
+      expect(label()?.prompt).toBe("rename a to b");
+    });
+
+    it("adds the first prompt of a Session started by /clear", async () => {
+      await post(fixture("SessionStart-clear", session));
+      await prompt("start again");
+
+      expect(label()?.prompt).toBe("start again");
+    });
+
+    it.each(["resume", "compact"])(
+      "shows the folder name only for a Buddy first seen on a %s SessionStart",
+      async (source) => {
+        await post(fixture("SessionStart-resume", { ...session, source }));
+        await prompt("a prompt after earlier ones");
+
+        expect(label()?.prompt).toBeNull();
+      },
+    );
+
+    it("shows the folder name only for a Buddy first seen partway through its Session", async () => {
+      await prompt("not known to be the first prompt");
+      await prompt("a later prompt");
+
+      expect(label()).toEqual({ folder: "agent-monitor", prompt: null });
+    });
+
+    it("uses the last folder of a POSIX cwd", async () => {
+      await post(fixture("SessionStart-startup", { ...session, cwd: "/home/dev/projects/site/" }));
+
+      expect(label()?.folder).toBe("site");
+    });
+  });
+
+  describe("colour", () => {
+    it("gives each Buddy a palette colour that stays the same for its Session's lifetime", async () => {
+      const session = { session_id: "colourful" };
+      const colours: string[] = [];
+      for (const name of ["SessionStart-startup", "UserPromptSubmit", "Stop", "SessionEnd-other"]) {
+        await post(fixture(name, session));
+        colours.push(core.getBuddies()[0]!.colour);
+      }
+
+      expect(BUDDY_PALETTE).toContain(colours[0]);
+      expect(new Set(colours).size).toBe(1);
+    });
+
+    it("gives concurrent Sessions different colours while the palette lasts", async () => {
+      for (let i = 0; i < BUDDY_PALETTE.length; i++) {
+        await post(fixture("SessionStart-startup", { session_id: `session-${i}` }));
+      }
+
+      const colours = core.getBuddies().map((b) => b.colour);
+      expect(new Set(colours)).toEqual(new Set(BUDDY_PALETTE));
+    });
+  });
+
+  describe("subscribing", () => {
+    it("sends the new snapshot to subscribers after each event", async () => {
+      const snapshots: BuddySnapshot[] = [];
+      core.subscribe((snapshot) => snapshots.push(snapshot));
+
+      await post(fixture("SessionStart-startup", { session_id: "s" }));
+      await post(fixture("UserPromptSubmit", { session_id: "s" }));
+
+      expect(snapshots.map((s) => s.map((b) => b.state))).toEqual([["idle"], ["working"]]);
+      expect(snapshots.at(-1)).toEqual(core.getBuddies());
+    });
+
+    it("sends nothing for a rejected request", async () => {
+      const snapshots: BuddySnapshot[] = [];
+      core.subscribe((snapshot) => snapshots.push(snapshot));
+
+      await post(fixture("SessionStart-startup"), { secret: "wrong" });
+
+      expect(snapshots).toEqual([]);
+    });
+
+    it("stops sending once unsubscribed", async () => {
+      const snapshots: BuddySnapshot[] = [];
+      const unsubscribe = core.subscribe((snapshot) => snapshots.push(snapshot));
+
+      await post(fixture("SessionStart-startup", { session_id: "s" }));
+      unsubscribe();
+      await post(fixture("UserPromptSubmit", { session_id: "s" }));
+
+      expect(snapshots).toHaveLength(1);
+    });
+
+    it("never lets a subscriber change a snapshot already sent", async () => {
+      let sent: BuddySnapshot = [];
+      core.subscribe((snapshot) => (sent = snapshot));
+
+      await post(fixture("SessionStart-startup"));
+
+      expect(Object.isFrozen(sent)).toBe(true);
+      expect(Object.isFrozen(sent[0])).toBe(true);
+      expect(Object.isFrozen(sent[0]?.label)).toBe(true);
+    });
+
+    it("keeps answering hooks and notifying others when a subscriber throws", async () => {
+      const snapshots: BuddySnapshot[] = [];
+      core.subscribe(() => {
+        throw new Error("renderer gone");
+      });
+      core.subscribe((snapshot) => snapshots.push(snapshot));
+
+      const res = await post(fixture("SessionStart-startup"));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(snapshots).toHaveLength(1);
+    });
+  });
+
+  it("answers every reporting-only event with an immediate empty 200", async () => {
+    const names = ["SessionStart-startup", "UserPromptSubmit", "Stop", "SessionEnd-other", "PostToolUse-Bash"];
+    for (const name of names) {
+      expect(await post(fixture(name)), name).toEqual({ status: 200, body: "" });
+    }
+  });
+
+  describe("listening", () => {
+    const lanAddress = Object.values(os.networkInterfaces())
+      .flat()
+      .find((a) => a && a.family === "IPv4" && !a.internal)?.address;
+
+    it.skipIf(!lanAddress)("can't be reached on a non-loopback address", async () => {
+      const port = new URL(baseUrl).port;
+      const attempt = fetch(`http://${lanAddress}:${port}/hooks`, {
+        method: "POST",
+        headers: { [SECRET_HEADER]: SECRET },
+        body: JSON.stringify(fixture("SessionStart-startup")),
+      });
+
+      await expect(attempt).rejects.toThrow();
+      expect(core.getBuddies()).toEqual([]);
+    });
+
+    it("fails to listen on a port that's already in use", async () => {
+      const other = createOverlayCore({ secret: SECRET });
+
+      await expect(other.listen(Number(new URL(baseUrl).port))).rejects.toThrow(/EADDRINUSE/);
+    });
+  });
+
+  describe("bad requests", () => {
+    it("rejects a body that isn't JSON with 400, then keeps serving", async () => {
+      expect((await post("{not json")).status).toBe(400);
+      expect(core.getBuddies()).toEqual([]);
+
+      expect((await post(fixture("SessionStart-startup"))).status).toBe(200);
+    });
+
+    it.each([
+      ["no session_id", { hook_event_name: "SessionStart", cwd: "C:\\x" }],
+      ["an empty session_id", { session_id: "", hook_event_name: "SessionStart", cwd: "C:\\x" }],
+      ["a JSON array", ["SessionStart"]],
+    ])("rejects a payload with %s with 400", async (_, payload) => {
+      const res = await post(JSON.stringify(payload));
+
+      expect(res.status).toBe(400);
+      expect(core.getBuddies()).toEqual([]);
+    });
+
+    it("survives a SessionStart whose source isn't a string, and keeps serving", async () => {
+      // A value String() can't convert: it throws "Cannot convert object to primitive value".
+      const res = await post(fixture("SessionStart-startup", { session_id: "odd", source: { toString: 1 } }));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["odd", "idle"]]);
+      expect((await post(fixture("UserPromptSubmit", { session_id: "odd" }))).status).toBe(200);
+    });
+
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+      "keeps a valid, sendable state for an event named %s",
+      async (event) => {
+        await post(fixture("SessionStart-startup", { session_id: "s" }));
+        await post(fixture("SessionStart-startup", { session_id: "s", hook_event_name: event }));
+
+        expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+        // Electron sends snapshots with the structured clone algorithm.
+        expect(() => structuredClone(core.getBuddies())).not.toThrow();
+      },
+    );
+
+    it("answers 404 to anything but a POST under /hooks", async () => {
+      expect((await post(fixture("SessionStart-startup"), { pathname: "/other" })).status).toBe(404);
+      expect((await post(fixture("SessionStart-startup"), { method: "GET" })).status).toBe(404);
+      expect((await post(fixture("SessionStart-startup"), { method: "PUT" })).status).toBe(404);
+      expect(core.getBuddies()).toEqual([]);
+    });
+
+    it("accepts a POST to /hooks itself", async () => {
+      expect((await post(fixture("SessionStart-startup"), { pathname: "/hooks" })).status).toBe(200);
+    });
+  });
+
+  describe("debug log", () => {
+    let entries: DebugEntry[];
+    let debugCore: OverlayCore;
+    let debugUrl: string;
+
+    beforeEach(async () => {
+      entries = [];
+      debugCore = createOverlayCore({ secret: SECRET, debug: (entry) => entries.push(entry) });
+      debugUrl = `http://127.0.0.1:${await debugCore.listen(0)}`;
+    });
+
+    afterEach(() => debugCore.close());
+
+    const postToDebugCore = (payload: Payload, secret = SECRET) =>
+      fetch(`${debugUrl}/hooks`, {
+        method: "POST",
+        headers: { [SECRET_HEADER]: secret },
+        body: JSON.stringify(payload),
+      });
+
+    it("describes each event in the order it arrived, and what it did", async () => {
+      await postToDebugCore(fixture("SessionStart-startup", { session_id: "s" }));
+      await postToDebugCore(fixture("UserPromptSubmit", { session_id: "s" }));
+      await postToDebugCore(fixture("SubagentStop", { session_id: "s" }));
+      await postToDebugCore(fixture("SessionEnd-other", { session_id: "s" }));
+
+      expect(entries).toEqual([
+        { event: "SessionStart", sessionId: "s", source: "startup", outcome: "idle" },
+        { event: "UserPromptSubmit", sessionId: "s", outcome: "working" },
+        { event: "SubagentStop", sessionId: "s", agentId: "ab148492a618fa571", outcome: "ignored" },
+        { event: "SessionEnd", sessionId: "s", reason: "other", outcome: "ended" },
+      ] satisfies DebugEntry[]);
+    });
+
+    it("never includes the prompt", async () => {
+      await postToDebugCore(fixture("UserPromptSubmit", { prompt: "my secret plan" }));
+
+      expect(JSON.stringify(entries)).not.toContain("my secret plan");
+    });
+
+    it("describes nothing for a rejected request", async () => {
+      await postToDebugCore(fixture("SessionStart-startup"), "wrong");
+
+      expect(entries).toEqual([]);
+    });
+  });
+
+  describe("authentication", () => {
+    it.each([
+      ["missing", undefined],
+      ["wrong", "not-the-secret"],
+      ["empty", ""],
+    ])("rejects a request whose secret is %s with 401 and creates no Buddy", async (_, secret) => {
+      const res = await post(fixture("SessionStart-startup"), { secret });
+
+      expect(res.status).toBe(401);
+      expect(core.getBuddies()).toEqual([]);
+    });
+  });
+});
