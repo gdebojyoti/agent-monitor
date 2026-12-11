@@ -6,8 +6,9 @@
 import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Buddy, BuddySnapshot, SessionState } from "../../shared/buddy";
+import type { Buddy, BuddySnapshot, SessionState, StepDetails, Subagent } from "../../shared/buddy";
 import { folderName, promptSnippet } from "./label";
+import { createStepLog, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
 
@@ -53,8 +54,9 @@ interface SessionRecord {
   buddy: Buddy;
   /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
-  /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been. */
-  runningSubagents: Set<string>;
+  /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been, by id. */
+  runningSubagents: Map<string, Subagent>;
+  steps: StepLog;
 }
 
 /** One accepted event, for diagnosing what Claude Code sends and in which order. */
@@ -82,6 +84,11 @@ export interface OverlayCore {
   listen(port: number): Promise<number>;
   close(): Promise<void>;
   getBuddies(): BuddySnapshot;
+  /**
+   * A Step's full input and result, which the snapshot leaves out so it stays small.
+   * Null if the Session or the Step isn't known, or the Step was dropped to keep the Buddy's last 200.
+   */
+  getStepDetails(sessionId: string, stepId: number): StepDetails | null;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
   subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
 }
@@ -129,11 +136,13 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
   /** Applies an event to its Session's Buddy. Returns the Buddy's state after it, or "ignored". */
   function handleEvent(payload: HookPayload): DebugEntry["outcome"] {
     const { session_id: sessionId, hook_event_name: event } = payload;
-    const agentId = typeof payload.agent_id === "string" ? payload.agent_id : null;
+    // Events from a Subagent carry its `agent_id`, and belong to its parent Session's Buddy.
+    const subagentId = typeof payload.agent_id === "string" && payload.agent_id !== "" ? payload.agent_id : null;
     let session = sessions.get(sessionId);
+    const runningSubagent = subagentId ? session?.runningSubagents.get(subagentId) : undefined;
 
     // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
-    if (event === "SubagentStop" && !(agentId && session?.runningSubagents.delete(agentId))) return "ignored";
+    if (event === "SubagentStop" && !runningSubagent) return "ignored";
     // A Session first seen as it ends will never do anything, so its Buddy would only be clutter.
     // The VS Code extension sends this for a Session that was opened but never prompted.
     if (event === "SessionEnd" && !session) return "ignored";
@@ -145,14 +154,20 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
           label: { folder: folderName(payload.cwd), prompt: null },
           colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
           state: STATE_WHEN_FIRST_SEEN_MIDWAY,
+          steps: [],
         },
         awaitingFirstPrompt:
           event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
-        runningSubagents: new Set(),
+        runningSubagents: new Map(),
+        steps: createStepLog(),
       };
       sessions.set(sessionId, session);
     }
-    if (event === "SubagentStart" && agentId) session.runningSubagents.add(agentId);
+    const subagent: Subagent | null = subagentId
+      ? (runningSubagent ?? { id: subagentId, type: typeof payload.agent_type === "string" ? payload.agent_type : "" })
+      : null;
+    if (event === "SubagentStart" && subagent) session.runningSubagents.set(subagent.id, subagent);
+    if (event === "SubagentStop" && subagent) session.runningSubagents.delete(subagent.id);
 
     let buddy = session.buddy;
     if (event === "UserPromptSubmit" && session.awaitingFirstPrompt) {
@@ -162,6 +177,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
         buddy = { ...buddy, label: { ...buddy.label, prompt } };
       }
     }
+    if (session.steps.record(payload, subagent)) buddy = { ...buddy, steps: session.steps.steps };
     const state = STATE_AFTER.get(event);
     if (state) buddy = { ...buddy, state };
     session.buddy = freezeBuddy(buddy);
@@ -244,6 +260,9 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     },
     getBuddies() {
       return snapshot;
+    },
+    getStepDetails(sessionId, stepId) {
+      return sessions.get(sessionId)?.steps.details(stepId) ?? null;
     },
     subscribe(listener) {
       listeners.add(listener);

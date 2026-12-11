@@ -1,0 +1,158 @@
+// The Step recorder: turns hook events into a Buddy's Steps and keeps their full input and result.
+import type { Step, StepDetails, Subagent } from "../../shared/buddy";
+
+/** Each Buddy keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
+export const MAX_STEPS_PER_BUDDY = 200;
+
+const SUMMARY_LENGTH = 120;
+
+/** One Session's Steps. */
+export interface StepLog {
+  /** The latest Steps, oldest first. Frozen, and replaced rather than changed when a Step is recorded. */
+  readonly steps: readonly Step[];
+  /**
+   * Records the Step an event describes, if it describes one, dropping the oldest Step past
+   * MAX_STEPS_PER_BUDDY. `subagent` is the Subagent the event came from, or null for the Session
+   * itself. Returns whether a Step was recorded.
+   */
+  record(payload: Record<string, unknown>, subagent: Subagent | null): boolean;
+  /** A Step's full input and result, or null if there's no such Step (any more). */
+  details(stepId: number): StepDetails | null;
+}
+
+export function createStepLog(): StepLog {
+  let steps: readonly Step[] = Object.freeze([]);
+  const details = new Map<number, StepDetails>();
+  let nextId = 1;
+
+  return {
+    get steps() {
+      return steps;
+    },
+    record(payload, subagent) {
+      const draft = describeStep(payload, subagent);
+      if (!draft) return false;
+      const step: Step = Object.freeze({ id: nextId++, ...draft.step });
+      if (step.subagent) Object.freeze(step.subagent);
+      details.set(step.id, draft.details);
+      const next = [...steps, step];
+      for (const dropped of next.splice(0, next.length - MAX_STEPS_PER_BUDDY)) details.delete(dropped.id);
+      steps = Object.freeze(next);
+      return true;
+    },
+    details(stepId) {
+      return details.get(stepId) ?? null;
+    },
+  };
+}
+
+/** The Step an event describes, before it's given an id, or null if it describes none. */
+function describeStep(
+  payload: Record<string, unknown>,
+  subagent: Subagent | null,
+): { step: Omit<Step, "id">; details: StepDetails } | null {
+  switch (payload.hook_event_name) {
+    case "PostToolUse":
+    case "PostToolUseFailure": {
+      const failed = payload.hook_event_name === "PostToolUseFailure";
+      const name = typeof payload.tool_name === "string" ? payload.tool_name : "";
+      return {
+        step: {
+          kind: "tool",
+          name,
+          summary: toolSummary(name, payload.tool_input, payload.cwd),
+          outcome: failed ? "failed" : "succeeded",
+          subagent,
+        },
+        details: {
+          input: payload.tool_input ?? null,
+          result: (failed ? payload.error : payload.tool_response) ?? null,
+        },
+      };
+    }
+    case "SubagentStart":
+    case "SubagentStop": {
+      if (!subagent) return null;
+      const start = payload.hook_event_name === "SubagentStart";
+      const message = start ? null : (payload.last_assistant_message ?? null);
+      return {
+        step: {
+          kind: start ? "subagent-start" : "subagent-stop",
+          name: subagent.type,
+          summary: typeof message === "string" ? oneLine(message) : "",
+          outcome: "succeeded",
+          subagent,
+        },
+        details: { input: null, result: message },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** The input field each tool's summary comes from. Other tools use the first text in their input. */
+const SUMMARY_FIELD: ReadonlyMap<string, string> = new Map([
+  ["Bash", "command"],
+  ["PowerShell", "command"],
+  ["Grep", "pattern"],
+  ["Glob", "pattern"],
+  ["Agent", "description"],
+  ["Task", "description"],
+  ["Skill", "skill"],
+  ["WebFetch", "url"],
+  ["WebSearch", "query"],
+]);
+
+/** Tools whose summary is a file path, shown relative to the Session's folder when inside it. */
+const PATH_FIELD: ReadonlyMap<string, string> = new Map([
+  ["Read", "file_path"],
+  ["Write", "file_path"],
+  ["Edit", "file_path"],
+  ["MultiEdit", "file_path"],
+  ["NotebookEdit", "notebook_path"],
+]);
+
+/** The one-line summary of a tool call, such as its command or file path. Empty if nothing fits. */
+function toolSummary(toolName: string, toolInput: unknown, cwd: unknown): string {
+  return oneLine(summarySource(toolName, isRecord(toolInput) ? toolInput : {}, cwd));
+}
+
+function summarySource(toolName: string, input: Record<string, unknown>, cwd: unknown): string {
+  const pathField = PATH_FIELD.get(toolName);
+  if (pathField) return typeof input[pathField] === "string" ? relativeTo(cwd, input[pathField]) : "";
+
+  const field = SUMMARY_FIELD.get(toolName);
+  if (field) return typeof input[field] === "string" ? input[field] : "";
+
+  if (toolName === "AskUserQuestion" && Array.isArray(input.questions)) {
+    const first: unknown = input.questions[0];
+    return isRecord(first) && typeof first.question === "string" ? first.question : "";
+  }
+
+  return Object.values(input).find((value): value is string => typeof value === "string") ?? "";
+}
+
+/** `filePath` relative to `cwd` if it's inside it, otherwise unchanged. Windows paths compare without case. */
+function relativeTo(cwd: unknown, filePath: string): string {
+  if (typeof cwd !== "string" || !cwd) return filePath;
+  const folder = cwd.replace(/[\\/]+$/, "");
+  const windows = /^[a-z]:/i.test(folder);
+  const head = filePath.slice(0, folder.length);
+  const sameFolder = windows ? head.toLowerCase() === folder.toLowerCase() : head === folder;
+  const separator = filePath[folder.length];
+  if (!sameFolder || (separator !== "/" && separator !== "\\")) return filePath;
+  return filePath.slice(folder.length + 1) || filePath;
+}
+
+/** Whitespace collapsed to single spaces, cut to SUMMARY_LENGTH characters. */
+function oneLine(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(line);
+  if (chars.length <= SUMMARY_LENGTH) return line;
+  return chars.slice(0, SUMMARY_LENGTH - 1).join("").trimEnd() + "…";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

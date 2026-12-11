@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { BuddySnapshot } from "../shared/buddy";
+import type { BuddySnapshot, StepDetails } from "../shared/buddy";
 import { IPC, type AgentMonitorApi } from "../shared/ipc";
 
 const api: AgentMonitorApi = {
@@ -11,6 +11,8 @@ const api: AgentMonitorApi = {
       ipcRenderer.off(IPC.buddiesChanged, handler);
     };
   },
+  getStepDetails: (sessionId, stepId) =>
+    ipcRenderer.invoke(IPC.getStepDetails, sessionId, stepId) as Promise<StepDetails | null>,
   setContentHeight: (height) => ipcRenderer.send(IPC.contentHeight, height),
 };
 

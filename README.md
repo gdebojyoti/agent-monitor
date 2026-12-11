@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
+A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Click a Buddy to see its Session's **Steps**: each tool call it made, one line each, in order. Click a Step to see its full input and result. A **Subagent**'s work shows as Steps on its parent Session's Buddy. Each Buddy keeps its last 200 Steps. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
 
 The overlay learns about Sessions from Claude Code hooks, which post each event to a local server inside the overlay. Nothing about your Sessions is written to disk: restarting the overlay starts with no Buddies, and a Session already running gets its Buddy back as soon as it does anything.
 
@@ -62,6 +62,58 @@ In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\a
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/PostToolUse",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/PostToolUseFailure",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/SubagentStart",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:47820/hooks/SubagentStop",
+            "timeout": 10,
+            "headers": { "x-agent-monitor-secret": "$AGENT_MONITOR_SECRET" },
+            "allowedEnvVars": ["AGENT_MONITOR_SECRET"]
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [
@@ -94,6 +146,7 @@ In the SessionStart hook, replace the whole path inside `args`, `C:\\path\\to\\a
 
 - **SessionStart is a `command` hook.** Claude Code supports only `command` and `mcp_tool` hooks on SessionStart, so an `http` hook there is skipped without an error. Claude Code runs [hooks/forward.mjs](hooks/forward.mjs), which posts the event to the overlay. It reads the secret and port from its own environment. It prints nothing and exits 0 if the overlay isn't running, so your Session isn't held up. Claude Code waits for it before sending your first prompt; that adds about 50 ms, once per Session.
 - **The other events are `http` hooks.** `headers` sends the secret. Claude Code replaces `$AGENT_MONITOR_SECRET` with its value only because the variable is listed in `allowedEnvVars`.
+- PostToolUse and PostToolUseFailure record each finished tool call as a Step. PreToolUse isn't registered, so a Step appears when its tool finishes, not when it starts ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)). SubagentStart and SubagentStop show where a Subagent's Steps begin and end.
 - These events only report, so the overlay answers each one straight away. When the overlay isn't running, the hooks fail silently and your Sessions carry on as normal ([ADR 0002](docs/adr/0002-http-hooks-with-overlay-owned-hold.md)).
 - Hooks are read when a Session starts, so start **new** Sessions after changing them.
 
@@ -121,7 +174,7 @@ If the overlay can't start, it shows a message saying why. The usual causes are 
 
 The code is laid out as follows:
 
-- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry and the Buddy snapshot, and no Electron imports. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses and Buddy snapshots.
+- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry, the Step recorder (`steps.ts`) and the Buddy snapshot, and no Electron imports. The snapshot holds each Step's one-line summary; the renderer asks the core for a Step's full input and result only when it's expanded, so the snapshot sent after every event stays small. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses, Buddy snapshots and Step details.
 - `src/main/index.ts` is the **Electron shell**. It creates the window and sends Buddy snapshots to the renderer over IPC.
 - `src/preload/` exposes that IPC to the renderer as `window.agentMonitor`.
 - `src/renderer/` is the React UI.

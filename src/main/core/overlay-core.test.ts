@@ -59,6 +59,7 @@ describe("overlay core", () => {
         label: { folder: "agent-monitor", prompt: null },
         colour: expect.any(String),
         state: "idle",
+        steps: [],
       },
     ] satisfies BuddySnapshot);
   });
@@ -144,6 +145,167 @@ describe("overlay core", () => {
       await post(fixture("SubagentStop-general-purpose", session));
 
       expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
+    });
+
+    it("records a Subagent's start, tool calls and stop as Steps on its parent's Buddy", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Agent", session));
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("PostToolUse-PowerShell-subagent", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      const subagent = { id: "afe02f9258efa7165", type: "general-purpose" };
+      const [buddy, ...others] = core.getBuddies();
+      expect(others).toEqual([]);
+      expect(buddy!.steps.map(({ id: _, ...step }) => step)).toEqual([
+        { kind: "tool", name: "Agent", summary: "Check npm version", outcome: "succeeded", subagent: null },
+        { kind: "subagent-start", name: "general-purpose", summary: "", outcome: "succeeded", subagent },
+        { kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
+        {
+          kind: "subagent-stop",
+          name: "general-purpose",
+          summary: "`npm --version` printed **11.12.1**.",
+          outcome: "succeeded",
+          subagent,
+        },
+      ]);
+      const [, start, , stop] = buddy!.steps;
+      expect(core.getStepDetails("parent", start!.id)).toEqual({ input: null, result: null });
+      expect(core.getStepDetails("parent", stop!.id)).toEqual({
+        input: null,
+        result: "`npm --version` printed **11.12.1**.",
+      });
+    });
+
+    it("records no Step for the SubagentStop that follows every Stop", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("Stop", session));
+      await post(fixture("SubagentStop", session));
+
+      expect(core.getBuddies()[0]?.steps).toEqual([]);
+    });
+
+    it("records a Subagent's second SubagentStop only once", async () => {
+      await post(fixture("SubagentStart-general-purpose", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+      await post(fixture("SubagentStop-general-purpose", session));
+
+      expect(core.getBuddies()[0]?.steps.map((s) => s.kind)).toEqual(["subagent-start", "subagent-stop"]);
+    });
+  });
+
+  describe("Steps", () => {
+    const session = { session_id: "stepping" };
+    const steps = () => core.getBuddies()[0]?.steps;
+
+    it("records a succeeded Step for PostToolUse and shows the Buddy as Working", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("PostToolUse-PowerShell", session));
+
+      expect(core.getBuddies()[0]?.state).toBe("working");
+      expect(steps()).toEqual([
+        { id: expect.any(Number), kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent: null },
+      ]);
+    });
+
+    it("keeps Steps in the order their tools finished, each with its full input and result", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      const toolCalls = ["PostToolUse-Read", "PostToolUse-Grep", "PostToolUseFailure-Bash", "PostToolUse-Skill"];
+      for (const name of toolCalls) await post(fixture(name, session));
+
+      expect(steps()?.map((s) => [s.name, s.outcome])).toEqual([
+        ["Read", "succeeded"],
+        ["Grep", "succeeded"],
+        ["Bash", "failed"],
+        ["Skill", "succeeded"],
+      ]);
+      const ids = steps()!.map((s) => s.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual([...ids].sort((a, b) => a - b));
+
+      const skill = fixture("PostToolUse-Skill");
+      expect(core.getStepDetails("stepping", ids[3]!)).toEqual({
+        input: skill.tool_input,
+        result: { success: true, commandName: "mattpocock-skills:pr" },
+      });
+    });
+
+    it.each([
+      ["PostToolUse-PowerShell", {}, "npm --version"],
+      ["PostToolUse-Grep", {}, "PostToolUseFailure|SessionEnd|PreToolUse"],
+      ["PostToolUse-Agent", {}, "Check npm version"],
+      ["PostToolUse-Skill", {}, "mattpocock-skills:pr"],
+      ["PostToolUse-AskUserQuestion", {}, "What is your favourite colour?"],
+      // A file inside the Session's folder is shown relative to it.
+      ["PostToolUse-Read", {}, "experiment\\scratch-README.md"],
+      ["PostToolUse-Read", { tool_name: "Edit", tool_input: { file_path: "D:\\elsewhere\\a.ts" } }, "D:\\elsewhere\\a.ts"],
+      ["PostToolUse-Read", { tool_name: "Write", cwd: "/home/dev/site", tool_input: { file_path: "/home/dev/site/src/a.ts" } }, "src/a.ts"],
+      ["PostToolUse-Read", { tool_name: "NotebookEdit", tool_input: { notebook_path: "C:\\work\\agent-monitor\\n.ipynb" } }, "n.ipynb"],
+      ["PostToolUse-Read", { tool_name: "Glob", tool_input: { pattern: "src/**/*.ts" } }, "src/**/*.ts"],
+      ["PostToolUse-Read", { tool_name: "WebFetch", tool_input: { url: "https://example.com", prompt: "x" } }, "https://example.com"],
+      ["PostToolUse-Read", { tool_name: "WebSearch", tool_input: { query: "electron focusable" } }, "electron focusable"],
+      // Any other tool: the first text in its input.
+      ["PostToolUse-Read", { tool_name: "mcp__db__query", tool_input: { limit: 5, sql: "select 1" } }, "select 1"],
+      ["PostToolUse-Read", { tool_name: "mcp__db__ping", tool_input: { retries: 2 } }, ""],
+      ["PostToolUse-Read", { tool_name: "Odd", tool_input: "not an object" }, ""],
+    ])("summarises a %s Step in one line (%j)", async (name, overrides, summary) => {
+      await post(fixture(name, { ...session, ...overrides }));
+
+      expect(steps()?.[0]?.summary).toBe(summary);
+    });
+
+    it("keeps a long, multi-line command to one short line", async () => {
+      await post(fixture("PostToolUse-Bash", { ...session, tool_input: { command: "git add .\n\ngit commit -m 'x'" } }));
+      await post(fixture("PostToolUse-Bash", session));
+
+      const [short, long] = steps()!.map((s) => s.summary);
+      expect(short).toBe("git add . git commit -m 'x'");
+      expect(long).toMatch(/^node -e 'const fs=require\("fs"\);.*…$/);
+      expect(Array.from(long!).length).toBeLessThanOrEqual(120);
+    });
+
+    it("keeps each Buddy's last 200 Steps, dropping the oldest first", async () => {
+      const run = (i: number, session_id = "stepping") =>
+        post(fixture("PostToolUse-PowerShell", { session_id, tool_input: { command: `echo ${i}` } }));
+      for (let i = 1; i <= 203; i++) await run(i);
+      await run(1, "other-session");
+
+      const [buddy, other] = core.getBuddies();
+      expect(buddy!.steps).toHaveLength(200);
+      expect(buddy!.steps[0]?.summary).toBe("echo 4");
+      expect(buddy!.steps.at(-1)?.summary).toBe("echo 203");
+      expect(other!.steps.map((s) => s.summary)).toEqual(["echo 1"]);
+
+      const firstKeptId = buddy!.steps[0]!.id;
+      expect(core.getStepDetails("stepping", firstKeptId)?.input).toEqual({ command: "echo 4" });
+      // The dropped Steps' details go too, so memory stays bounded.
+      for (let id = firstKeptId - 3; id < firstKeptId; id++) {
+        expect(core.getStepDetails("stepping", id)).toBeNull();
+      }
+    });
+
+    it("has no details for a Step or Session it doesn't know", async () => {
+      await post(fixture("PostToolUse-Read", session));
+      const [step] = steps()!;
+
+      expect(core.getStepDetails("stepping", step!.id + 1)).toBeNull();
+      expect(core.getStepDetails("someone-else", step!.id)).toBeNull();
+    });
+
+    it("records a failed Step for PostToolUseFailure, with its error as the result", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("PostToolUseFailure-Bash", session));
+
+      expect(core.getBuddies()[0]?.state).toBe("working");
+      const [step] = steps()!;
+      expect(step).toMatchObject({ kind: "tool", name: "Bash", summary: "exit 3", outcome: "failed" });
+      expect(core.getStepDetails("stepping", step!.id)).toEqual({
+        input: { command: "exit 3", description: "Exit with status 3 to trigger a tool failure" },
+        result: "Exit code 3\n\n\n(Bash returned no output)",
+      });
     });
   });
 
@@ -290,6 +452,18 @@ describe("overlay core", () => {
       expect(Object.isFrozen(sent)).toBe(true);
       expect(Object.isFrozen(sent[0])).toBe(true);
       expect(Object.isFrozen(sent[0]?.label)).toBe(true);
+    });
+
+    it("never lets a subscriber change a Step already sent", async () => {
+      let sent: BuddySnapshot = [];
+      core.subscribe((snapshot) => (sent = snapshot));
+
+      await post(fixture("PostToolUse-PowerShell-subagent"));
+
+      const steps = sent[0]!.steps;
+      expect(Object.isFrozen(steps)).toBe(true);
+      expect(Object.isFrozen(steps[0])).toBe(true);
+      expect(Object.isFrozen(steps[0]?.subagent)).toBe(true);
     });
 
     it("keeps answering hooks and notifying others when a subscriber throws", async () => {
