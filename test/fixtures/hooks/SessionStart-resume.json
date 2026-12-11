@@ -1,0 +1,12 @@
+{
+  "session_id": "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\95364cf8-80ba-42fc-84ba-670d5c5be3f3.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\394480783182\\scratchpad",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "seconds_since_last_response": 52,
+  "context_tokens": 56623,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.453
+}

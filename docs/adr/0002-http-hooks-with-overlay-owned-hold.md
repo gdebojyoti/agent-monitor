@@ -1,9 +1,23 @@
 ---
-status: proposed
+status: accepted
 ---
 
-# HTTP hooks straight to the overlay, with the overlay owning the Hold
+# HTTP hooks for reporting, a command hook for Holds, with the overlay owning the Hold
 
-Claude Code hooks use the `http` hook type to post events straight to the overlay's local server, not a command script that forwards them. For permission prompts and questions, the overlay keeps the request open while it Holds and itself returns an empty response when the Hold expires, which causes a Fall-through to VS Code's normal prompt. Each hook's own timeout is set to the Hold length plus 10 seconds, only as a backstop. We chose this because the hooks docs treat a refused HTTP connection as a non-blocking error, so if the overlay isn't running, Sessions carry on normally with no script to fail. A command script would add a process start on every event and, on Windows, a failing script can block the action.
+Events that only report (SessionStart, UserPromptSubmit, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop, Notification, Stop, SessionEnd) use the `http` hook type to post straight to the overlay's local server. The two events that Hold, PermissionRequest and PreToolUse for AskUserQuestion only, use a `node` command hook in exec form. It forwards the payload to the same server, waits for the response and prints it. If the overlay can't be reached, it exits 0 with no output. PreToolUse isn't registered for any other tool, so Steps start at PostToolUse or PostToolUseFailure rather than when the tool call begins.
 
-Status stays proposed until the first experiment confirms that a hook posting to a closed port leaves no error noise in the Session. If it does leave noise, the fallback is `http` for events that only report and a `node` command hook for events that Hold.
+The overlay still owns the Hold. It keeps the request open while it Holds and returns an empty response when the Hold expires, which causes a Fall-through. Each Hold hook's `timeout` is the Hold length plus 10 seconds, only as a backstop.
+
+## Why
+
+The first experiment (#2) tested the original proposal, `http` for every event. When nothing is listening on the port:
+- a PreToolUse or PermissionRequest `http` hook shows "A hook gave no usable answer, so it didn't check this action." under the tool call in the Claude Code panel;
+- reporting-only `http` hooks show nothing;
+- a `node` command hook that exits 0 with no output shows nothing.
+
+With PreToolUse registered for every tool, the note would appear under every tool call whenever the overlay isn't running. A command hook avoids the note but starts a process each time, measured at about 50 ms. Registering it only for the Hold events keeps that cost off ordinary tool calls. The price is that a Step appears when its tool finishes, not when it starts. The Buddy still shows Working from UserPromptSubmit.
+
+## Considered
+
+- **`http` for everything** (the original proposal): rejected because of the note under every tool call when the overlay is off.
+- **A command hook for PreToolUse on every tool plus PermissionRequest:** Steps would appear when tools start, but every tool call would pay about 50 ms.

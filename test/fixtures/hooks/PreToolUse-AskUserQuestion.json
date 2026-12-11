@@ -1,0 +1,41 @@
+{
+  "session_id": "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\95364cf8-80ba-42fc-84ba-670d5c5be3f3.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\394480783182\\scratchpad",
+  "prompt_id": "e1d3c85e-dc26-447c-9f35-786409248d39",
+  "permission_mode": "default",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "AskUserQuestion",
+  "tool_input": {
+    "questions": [
+      {
+        "question": "What is your favourite colour?",
+        "header": "Colour",
+        "options": [
+          {
+            "label": "Red",
+            "description": "Warm and bold."
+          },
+          {
+            "label": "Green",
+            "description": "Calm and natural."
+          },
+          {
+            "label": "Blue",
+            "description": "Cool and steady."
+          },
+          {
+            "label": "Yellow",
+            "description": "Bright and cheerful."
+          }
+        ],
+        "multiSelect": false
+      }
+    ]
+  },
+  "tool_use_id": "toolu_01Bi6iomPVB8aWTzDecUdxPi"
+}

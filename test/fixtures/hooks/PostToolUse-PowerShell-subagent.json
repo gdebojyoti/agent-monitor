@@ -1,0 +1,27 @@
+{
+  "session_id": "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\95364cf8-80ba-42fc-84ba-670d5c5be3f3.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\394480783182\\scratchpad",
+  "prompt_id": "88cef350-e9f4-4fa0-8117-b806f5e92260",
+  "permission_mode": "default",
+  "agent_id": "afe02f9258efa7165",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "npm --version",
+    "description": "Show npm version"
+  },
+  "tool_response": {
+    "stdout": "11.12.1",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false
+  },
+  "tool_use_id": "toolu_015V1CohJMHVstUEY6fQxJNH",
+  "duration_ms": 329
+}

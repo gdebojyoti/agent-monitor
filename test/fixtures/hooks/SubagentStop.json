@@ -1,0 +1,19 @@
+{
+  "session_id": "9fd9bd18-068a-4ac1-a39d-8c5596660f84",
+  "transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\9fd9bd18-068a-4ac1-a39d-8c5596660f84.jsonl",
+  "cwd": "C:\\work\\agent-monitor",
+  "scratchpad_dir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\s\\495309175528\\scratchpad",
+  "prompt_id": "14ef82fc-80d4-4375-a92d-33db2a1b825f",
+  "permission_mode": "auto",
+  "agent_id": "ab148492a618fa571",
+  "agent_type": "",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "C:\\Users\\user\\.claude\\projects\\C--work-agent-monitor\\9fd9bd18-068a-4ac1-a39d-8c5596660f84\\subagents\\agent-ab148492a618fa571.jsonl",
+  "last_assistant_message": "push the branch and open a PR",
+  "background_tasks": [],
+  "session_crons": []
+}
