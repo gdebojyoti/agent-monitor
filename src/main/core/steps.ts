@@ -1,4 +1,5 @@
-// The Step recorder: turns hook events into a Buddy's Steps and keeps their full input and result.
+// The Step recorder: turns hook events into a Buddy's Steps and keeps their input and result,
+// with long text shortened to its start and end.
 import type { Step, StepDetails, Subagent } from "../../shared/buddy";
 
 /** Each Buddy keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
@@ -16,7 +17,7 @@ export interface StepLog {
    * itself. Returns whether a Step was recorded.
    */
   record(payload: Record<string, unknown>, subagent: Subagent | null): boolean;
-  /** A Step's full input and result, or null if there's no such Step (any more). */
+  /** A Step's input and result as kept, or null if there's no such Step (any more). */
   details(stepId: number): StepDetails | null;
 }
 
@@ -49,14 +50,14 @@ export function createStepLog(): StepLog {
           summary: draft.step.summary,
           outcome: draft.step.outcome,
         });
-        details.set(start.id, draft.details);
+        details.set(start.id, keptDetails(draft.details));
         steps = Object.freeze(next);
         return true;
       }
 
       const step: Step = Object.freeze({ id: nextId++, revision: 1, ...draft.step });
       if (step.subagent) Object.freeze(step.subagent);
-      details.set(step.id, draft.details);
+      details.set(step.id, keptDetails(draft.details));
       const next = [...steps, step];
       for (const dropped of next.splice(0, next.length - MAX_STEPS_PER_BUDDY)) details.delete(dropped.id);
       steps = Object.freeze(next);
@@ -187,4 +188,59 @@ function oneLine(text: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Text in a Step's details longer than twice this keeps only this much of its start and of its end.
+ * The overlay is for a quick look: the start shows what a command or file begins with, the end
+ * shows how output finished (test summaries, the final error). The whole text is in VS Code.
+ */
+const DETAIL_TEXT_KEPT_EACH_END = 5000;
+
+/** Values nested deeper than this in a Step's details are replaced, so walking them stays bounded. */
+const MAX_DETAIL_DEPTH = 100;
+
+const TOO_DEEP = "… nested too deeply to show …";
+
+/** What the core keeps of a Step's details: long text shortened, very deep nesting cut off. */
+function keptDetails({ input, result }: StepDetails): StepDetails {
+  return { input: keptValue(input, 0), result: keptValue(result, 0) };
+}
+
+function keptValue(value: unknown, depth: number): unknown {
+  if (typeof value === "string") return keptText(value);
+  if (typeof value !== "object" || value === null) return value;
+  if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;
+  if (Array.isArray(value)) return value.map((item) => keptValue(item, depth + 1));
+  // Object.fromEntries defines own properties, so a "__proto__" key from JSON stays a plain key.
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, keptValue(item, depth + 1)]));
+}
+
+/**
+ * `text` unchanged if it's short, otherwise its start and end with a note of what was left out
+ * between. Each cut falls at a line break if one is near, so lines stay whole.
+ */
+function keptText(text: string): string {
+  const keep = DETAIL_TEXT_KEPT_EACH_END;
+  if (text.length <= 2 * keep) return text;
+
+  const lastBreak = text.lastIndexOf("\n", keep - 1);
+  let headEnd = lastBreak >= keep / 2 ? lastBreak : keep;
+  if (headEnd === keep && isHighSurrogate(text.charCodeAt(headEnd - 1))) headEnd--;
+
+  const tailFrom = text.length - keep;
+  const firstBreak = text.indexOf("\n", tailFrom);
+  let tailStart = firstBreak !== -1 && firstBreak < tailFrom + keep / 2 ? firstBreak + 1 : tailFrom;
+  if (tailStart === tailFrom && isLowSurrogate(text.charCodeAt(tailStart))) tailStart++;
+
+  const omitted = (tailStart - headEnd).toLocaleString("en-US");
+  return `${text.slice(0, headEnd)}\n… ${omitted} characters not shown …\n${text.slice(tailStart)}`;
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
 }

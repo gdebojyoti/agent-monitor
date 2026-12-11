@@ -262,7 +262,7 @@ describe("overlay core", () => {
       ]);
     });
 
-    it("keeps Steps in the order their tools finished, each with its full input and result", async () => {
+    it("keeps Steps in the order their tools finished, each with its input and result", async () => {
       await post(fixture("SessionStart-startup", session));
       await post(fixture("UserPromptSubmit", session));
       const toolCalls = ["PostToolUse-Read", "PostToolUse-Grep", "PostToolUseFailure-Bash", "PostToolUse-Skill"];
@@ -337,6 +337,95 @@ describe("overlay core", () => {
       for (let id = firstKeptId - 3; id < firstKeptId; id++) {
         expect(core.getStepDetails("stepping", id)).toBeNull();
       }
+    });
+
+    describe("long text in details", () => {
+      // Lines "line 00001" to "line 03000": 32,999 characters.
+      const lines = Array.from({ length: 3000 }, (_, i) => `line ${String(i + 1).padStart(5, "0")}`);
+      const longOutput = lines.join("\n");
+      const GAP = /\n… ([\d,]+) characters not shown …\n/;
+
+      const detailsOf = async (overrides: Payload) => {
+        await post(fixture("PostToolUse-Bash", { ...session, ...overrides }));
+        const step = steps()!.at(-1)!;
+        return core.getStepDetails("stepping", step.id)!;
+      };
+
+      it("keeps the first and last 5,000 characters of long text, cut at line breaks", async () => {
+        const { result } = await detailsOf({ tool_response: { stdout: longOutput, stderr: "" } });
+        const stdout = (result as { stdout: string }).stdout;
+
+        const [head, tail] = stdout.split(GAP.exec(stdout)![0]);
+        expect(head!.length).toBeLessThanOrEqual(5000);
+        expect(tail!.length).toBeLessThanOrEqual(5000);
+        expect(head!.length).toBeGreaterThan(4000);
+        expect(tail!.length).toBeGreaterThan(4000);
+        // Whole lines only, from the very start and to the very end.
+        const headLines = head!.split("\n");
+        const tailLines = tail!.split("\n");
+        expect(headLines).toEqual(lines.slice(0, headLines.length));
+        expect(tailLines).toEqual(lines.slice(-tailLines.length));
+        // The gap counts exactly what was left out: the lines between, and their line breaks.
+        const omitted = lines.slice(headLines.length, lines.length - tailLines.length);
+        const omittedChars = omitted.join("\n").length + 2;
+        expect(GAP.exec(stdout)![1]).toBe(omittedChars.toLocaleString("en-US"));
+      });
+
+      it("cuts one long line at 5,000 characters from each end", async () => {
+        const line = "a".repeat(20_000) + "b".repeat(20_000);
+        const { result } = await detailsOf({ tool_response: { stdout: line, stderr: "" } });
+
+        expect((result as { stdout: string }).stdout).toBe(
+          "a".repeat(5000) + "\n… 30,000 characters not shown …\n" + "b".repeat(5000),
+        );
+      });
+
+      it("shortens long text anywhere in a Step's details", async () => {
+        const shortened = expect.stringMatching(/^line 00001\n[\s\S]*\n… [\d,]+ characters not shown …\n[\s\S]*line 03000$/);
+
+        const { input } = await detailsOf({ tool_name: "Write", tool_input: { file_path: "a.txt", content: longOutput } });
+        expect(input).toEqual({ file_path: "a.txt", content: shortened });
+
+        const nested = await detailsOf({ tool_response: { content: [{ type: "text", text: longOutput }] } });
+        expect(nested.result).toEqual({ content: [{ type: "text", text: shortened }] });
+
+        await post(fixture("PostToolUseFailure-Bash", { ...session, error: longOutput }));
+        expect(core.getStepDetails("stepping", steps()!.at(-1)!.id)?.result).toEqual(shortened);
+
+        await post(fixture("SubagentStart-general-purpose", session));
+        await post(fixture("SubagentStop-general-purpose", { ...session, last_assistant_message: longOutput }));
+        expect(core.getStepDetails("stepping", steps()!.at(-1)!.id)?.result).toEqual(shortened);
+      });
+
+      it("cuts off nesting deeper than 100 levels, and still records the Step", async () => {
+        const nested = (depth: number) => '{"a":'.repeat(depth) + '"leaf"' + "}".repeat(depth);
+        for (const depth of [100, 101, 100_000]) {
+          const body = JSON.stringify(fixture("PostToolUse-Bash", session)).replace(
+            /"tool_response":\{[^}]*\}/,
+            `"tool_response":${nested(depth)}`,
+          );
+          expect((await post(body)).status, `depth ${depth}`).toBe(200);
+        }
+
+        const depthOf = (value: unknown) => {
+          let depth = 0;
+          while (typeof value === "object" && value !== null) [value, depth] = [(value as { a: unknown }).a, depth + 1];
+          return [depth, value];
+        };
+        const results = steps()!.map((s) => core.getStepDetails("stepping", s.id)!.result);
+        expect(results.map(depthOf)).toEqual([
+          [100, "leaf"],
+          [100, "… nested too deeply to show …"],
+          [100, "… nested too deeply to show …"],
+        ]);
+      });
+
+      it("keeps text of 10,000 characters or fewer whole", async () => {
+        const text = "x".repeat(10_000);
+        const { result } = await detailsOf({ tool_response: { stdout: text, stderr: "" } });
+
+        expect(result).toEqual({ stdout: text, stderr: "" });
+      });
     });
 
     it("has no details for a Step or Session it doesn't know", async () => {

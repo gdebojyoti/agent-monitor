@@ -43,7 +43,10 @@ export interface Step {
   subagent: Subagent | null;
 }
 
-/** A Step's full input and result, which the snapshot leaves out to stay small. */
+/**
+ * A Step's input and result, which the snapshot leaves out to stay small. Text longer than 10,000
+ * characters keeps its first and last 5,000, and nesting deeper than 100 levels is cut off.
+ */
 export interface StepDetails {
   /** The tool's input as Claude Code sent it, or null for a Subagent Step. */
   input: unknown;

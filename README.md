@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Click a Buddy to see its Session's **Steps**: each tool call it made, one line each, in order. Click a Step to see its full input and result. A **Subagent**'s work shows as Steps on its parent Session's Buddy. Each Buddy keeps its last 200 Steps. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
+A small always-on-top overlay for Windows 11 that shows one **Buddy** per running Claude Code **Session**, in the top-right corner of the primary monitor. Each Buddy shows whether its Session is **Working**, **Idle** or **Ended**. Click a Buddy to see its Session's **Steps**: each tool call it made, one line each, in order. Click a Step to see its input and result. Text longer than 10,000 characters shows its first and last 5,000; the whole text is in the Session in VS Code. A **Subagent**'s work shows as Steps on its parent Session's Buddy. Each Buddy keeps its last 200 Steps. Terms are defined in [GLOSSARY.md](GLOSSARY.md). The full spec is issue #1, and the original brief is in [docs/project-brief.md](docs/project-brief.md).
 
 The overlay learns about Sessions from Claude Code hooks, which post each event to a local server inside the overlay. Nothing about your Sessions is written to disk: restarting the overlay starts with no Buddies, and a Session already running gets its Buddy back as soon as it does anything.
 
@@ -174,7 +174,7 @@ If the overlay can't start, it shows a message saying why. The usual causes are 
 
 The code is laid out as follows:
 
-- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry, the Step recorder (`steps.ts`) and the Buddy snapshot, and no Electron imports. The snapshot holds each Step's one-line summary; the renderer asks the core for a Step's full input and result only when it's expanded, so the snapshot sent after every event stays small. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses, Buddy snapshots and Step details.
+- `src/main/core/` is the **overlay core**. It has the HTTP endpoint, the Session registry, the Step recorder (`steps.ts`) and the Buddy snapshot, and no Electron imports. The snapshot holds each Step's one-line summary; the renderer asks the core for a Step's input and result only when it's expanded, so the snapshot sent after every event stays small. Its tests start the real server on a random port, post the recorded hook payloads from `test/fixtures/hooks/`, and assert only on HTTP responses, Buddy snapshots and Step details.
 - `src/main/index.ts` is the **Electron shell**. It creates the window and sends Buddy snapshots to the renderer over IPC.
 - `src/preload/` exposes that IPC to the renderer as `window.agentMonitor`.
 - `src/renderer/` is the React UI.

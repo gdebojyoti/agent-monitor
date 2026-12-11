@@ -102,7 +102,7 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
       (fetched) => {
         if (active) setDetails(fetched);
       },
-      // Fetching fails if the main process can't send the details, such as ones nested too deeply to copy.
+      // Fetching fails if the main process can't send the details.
       (error: unknown) => {
         console.error("Agent Monitor: couldn't fetch a Step's details", error);
         if (active) setDetails("failed");

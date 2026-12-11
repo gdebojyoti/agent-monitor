@@ -85,7 +85,7 @@ export interface OverlayCore {
   close(): Promise<void>;
   getBuddies(): BuddySnapshot;
   /**
-   * A Step's full input and result, which the snapshot leaves out so it stays small.
+   * A Step's input and result, which the snapshot leaves out so it stays small.
    * Null if the Session or the Step isn't known, or the Step was dropped to keep the Buddy's last 200.
    */
   getStepDetails(sessionId: string, stepId: number): StepDetails | null;
