@@ -49,6 +49,10 @@ _Avoid_: Block, pause
 Giving up a Hold (overlay not running, or time ran out) so the Session's normal VS Code prompt takes over.
 _Avoid_: Timeout, fallback
 
+**Jump back**:
+Bringing a Session's VS Code window to the front with the Session's Claude Code tab open, from the arrow on its Buddy.
+_Avoid_: Focus, go to, switch
+
 **Dismiss**:
 The user removing a Buddy from the overlay once its Session is done. A Dismissed Session's Buddy reappears if the Session does anything new.
 _Avoid_: Close, delete, cross off
