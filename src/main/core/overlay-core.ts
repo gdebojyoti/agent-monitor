@@ -9,24 +9,27 @@ import type { AddressInfo } from "node:net";
 import type {
   Buddy,
   BuddySnapshot,
+  Hold,
   PermissionAnswer,
-  PermissionHold,
+  QuestionAnswer,
   SessionState,
   StepDetails,
   Subagent,
 } from "../../shared/buddy";
 import { folderName, promptSnippet } from "./label";
 import { describePermissionUpdates } from "./permission-updates";
+import { answersFor, askedQuestions, parseQuestions, QUESTION_TOOL } from "./questions";
 import { createStepLog, keptValue, toolSummary, type StepLog } from "./steps";
 
 export const SECRET_HEADER = "x-agent-monitor-secret";
 
 /**
- * How long a permission prompt is Held before it Falls through. VS Code shows its own prompt
- * throughout, so this is how long the overlay's buttons stay live. The README's PermissionRequest
- * hook `timeout` is this plus 10 seconds (ADR 0002): change both together.
+ * How long a permission prompt or question is Held before it Falls through. VS Code shows its own
+ * prompt or question throughout, so this is how long the overlay's buttons stay live. Both come
+ * through the PermissionRequest hook, whose `timeout` in the README is this plus 10 seconds
+ * (ADR 0002): change both together.
  */
-export const PERMISSION_HOLD_MS = 50_000;
+export const HOLD_MS = 50_000;
 
 /** Buddy colours, handed out in turn as Sessions are first seen. */
 export const BUDDY_PALETTE: readonly string[] = [
@@ -66,13 +69,14 @@ const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
  */
 const FRESH_SESSION_SOURCES = new Set(["startup", "clear"]);
 
-/** A permission prompt the core is Holding, or that has fallen through to VS Code. */
+/** A permission prompt or question the core is Holding, or that has fallen through to VS Code. */
 interface HoldRecord {
-  hold: PermissionHold;
+  hold: Hold;
   session: SessionRecord;
-  /** The tool input exactly as sent, to recognise the tool call's PostToolUse by. */
+  /** The tool's name and input exactly as sent, to recognise the tool call's PostToolUse by. */
+  toolName: string;
   toolInput: unknown;
-  /** The request's `permission_suggestions`, which Always allow passes back. */
+  /** The request's `permission_suggestions`, which Always allow passes back. Empty for a question. */
   suggestions: unknown[];
   /** Answers the hook's request. Null once it has been answered. */
   respond: ((body: string) => void) | null;
@@ -84,7 +88,7 @@ interface SessionRecord {
   buddy: Buddy;
   /** The state the Session's events set. The Buddy shows Needs you instead while it has Holds. */
   eventState: SessionState;
-  /** Permission prompts waiting on the user, oldest first. */
+  /** Permission prompts and questions waiting on the user, oldest first. */
   holds: HoldRecord[];
   /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
@@ -130,6 +134,12 @@ export interface OverlayCore {
    * allow on a Hold that can't offer it.
    */
   answerPermission(holdId: number, answer: PermissionAnswer): boolean;
+  /**
+   * Answers a held question, with one answer for each of its questions, in order. The Buddy goes
+   * back to Working (unless other prompts still wait). Returns false, changing nothing, if the Hold
+   * isn't a question still held, or the answers don't fit its questions.
+   */
+  answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): boolean;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
   subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
 }
@@ -269,13 +279,16 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
 
     // A finished tool call ends its Hold: it was answered in VS Code, during the Hold or after it.
     // A PermissionRequest has no tool_use_id, so the tool call is recognised by who asked (the
-    // Session itself or one of its Subagents), the tool's name and its input.
+    // Session itself or one of its Subagents), the tool's name and its input: for a question, the
+    // questions it asked, as its PostToolUse adds the answers to its input.
     if (event === "PostToolUse" || event === "PostToolUseFailure") {
       const answered = session.holds.find(
         (h) =>
           (h.hold.subagent?.id ?? null) === subagentId &&
-          h.hold.toolName === payload.tool_name &&
-          sameJson(h.toolInput, payload.tool_input),
+          h.toolName === payload.tool_name &&
+          (h.toolName === QUESTION_TOOL
+            ? sameJson(askedQuestions(h.toolInput), askedQuestions(payload.tool_input))
+            : sameJson(h.toolInput, payload.tool_input)),
       );
       if (answered) endHold(answered, NO_DECISION);
     }
@@ -285,11 +298,15 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       for (const record of session.holds) endHold(record, NO_DECISION);
     }
 
-    let hold: HoldRecord | null = null;
-    // Claude Code asks permission for AskUserQuestion right after its PreToolUse. The question is
-    // to be Held on that PreToolUse (#6), so Holding it here as well would ask it twice.
-    if (event === "PermissionRequest" && payload.tool_name !== "AskUserQuestion") {
-      hold = newHold(session, payload, subagent);
+    // A question (AskUserQuestion) comes as a PermissionRequest too, and VS Code shows it at the
+    // same time, as it does a permission prompt.
+    const hold =
+      event !== "PermissionRequest"
+        ? null
+        : payload.tool_name === QUESTION_TOOL
+          ? newQuestionHold(session, payload, subagent)
+          : newHold(session, payload, subagent);
+    if (hold) {
       session.holds.push(hold);
       holdsById.set(hold.hold.id, hold);
     }
@@ -310,6 +327,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       session,
       suggestions,
       hold: Object.freeze({
+        kind: "permission",
         id: ++holdsMade,
         toolName,
         summary: toolSummary(toolName, payload.tool_input, payload.cwd),
@@ -321,6 +339,22 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
         status: "held",
         subagent,
       }),
+      toolName,
+      toolInput: payload.tool_input,
+      respond: null,
+      timer: null,
+    };
+  }
+
+  /** A Hold for a question, or null if the question can't be shown and answered here. */
+  function newQuestionHold(session: SessionRecord, payload: HookPayload, subagent: Subagent | null): HoldRecord | null {
+    const questions = parseQuestions(payload.tool_input);
+    if (!questions) return null;
+    return {
+      session,
+      suggestions: [],
+      hold: Object.freeze({ kind: "question", id: ++holdsMade, questions, status: "held", subagent }),
+      toolName: QUESTION_TOOL,
       toolInput: payload.tool_input,
       respond: null,
       timer: null,
@@ -330,7 +364,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
   /** Starts Holding: `respond` answers the hook's request, now or when the Hold ends. */
   function startHolding(record: HoldRecord, respond: (body: string) => void) {
     record.respond = respond;
-    record.timer = setTimeout(() => fallThrough(record), PERMISSION_HOLD_MS);
+    record.timer = setTimeout(() => fallThrough(record), HOLD_MS);
   }
 
   /**
@@ -364,11 +398,26 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
 
   function answerPermission(holdId: number, answer: PermissionAnswer): boolean {
     const record = holdsById.get(holdId);
-    if (!record || !record.respond) return false;
+    if (!record || !record.respond || record.hold.kind !== "permission") return false;
     if (answer === "always-allow" && record.suggestions.length === 0) return false;
     endHold(record, permissionDecision(answer, record.suggestions));
     // Deny ends Claude's turn without a Stop, so nothing else would take the Buddy out of Working.
     record.session.eventState = answer === "deny" ? "idle" : "working";
+    refreshBuddy(record.session);
+    publish();
+    return true;
+  }
+
+  function answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): boolean {
+    const record = holdsById.get(holdId);
+    if (!record || !record.respond || record.hold.kind !== "question") return false;
+    const answerMap = answersFor(record.hold.questions, answers);
+    if (!answerMap) return false;
+    // The call's input goes back whole, with the answers added. It's an object: its questions were read from it.
+    const updatedInput = { ...(record.toolInput as Record<string, unknown>), answers: answerMap };
+    const decision = { behavior: "allow", updatedInput };
+    endHold(record, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
+    record.session.eventState = "working";
     refreshBuddy(record.session);
     publish();
     return true;
@@ -471,6 +520,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       return sessions.get(sessionId)?.steps.details(stepId) ?? null;
     },
     answerPermission,
+    answerQuestion,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

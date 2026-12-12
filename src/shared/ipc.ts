@@ -1,5 +1,5 @@
 // The bridge between the Electron main process and the renderer.
-import type { BuddySnapshot, PermissionAnswer, StepDetails } from "./buddy";
+import type { BuddySnapshot, PermissionAnswer, QuestionAnswer, StepDetails } from "./buddy";
 
 export const IPC = {
   /** renderer → main (invoke): the current Buddy snapshot. */
@@ -10,6 +10,13 @@ export const IPC = {
   getStepDetails: "steps:get-details",
   /** renderer → main (invoke): the user's answer to a held permission prompt. */
   answerPermission: "holds:answer-permission",
+  /** renderer → main (invoke): the user's answers to a held question. */
+  answerQuestion: "holds:answer-question",
+  /**
+   * renderer → main (invoke): true when the user has clicked into a text field (a question's
+   * "Other"), so the overlay may take keyboard focus; false when they're done with it.
+   */
+  keyboardFocus: "overlay:keyboard-focus",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
 } as const;
@@ -23,5 +30,9 @@ export interface AgentMonitorApi {
   getStepDetails(sessionId: string, stepId: number): Promise<StepDetails | null>;
   /** Answers a held permission prompt. False if it can't be answered any more. */
   answerPermission(holdId: number, answer: PermissionAnswer): Promise<boolean>;
+  /** Answers a held question, one answer per question in order. False if it can't be answered any more. */
+  answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): Promise<boolean>;
+  /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
+  setKeyboardFocus(wanted: boolean): Promise<void>;
   setContentHeight(height: number): void;
 }

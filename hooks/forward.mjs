@@ -2,10 +2,10 @@
 //
 // Claude Code runs this as a `command` hook in exec form (`node <this file>`)
 // for the events that can't use an `http` hook: SessionStart, which supports
-// only command hooks, and the events that Hold (ADR 0002). It posts the
-// payload from stdin to the overlay with the shared secret and waits. For the
-// events that Hold (PermissionRequest, PreToolUse) it prints the overlay's
-// answer; for every other event it prints nothing.
+// only command hooks, and PermissionRequest, which Holds permission prompts
+// and questions (ADR 0002). It posts the payload from stdin to the overlay
+// with the shared secret and waits. For PermissionRequest it prints the
+// overlay's answer; for every other event it prints nothing.
 //
 // It must never get in a Session's way. If the overlay isn't running, rejects
 // the request or answers with nothing, it prints nothing. It always exits 0
@@ -20,10 +20,10 @@
 const DEFAULT_PORT = 47820;
 const SECRET_HEADER = "x-agent-monitor-secret";
 
-// Only the events that Hold get an answer from the overlay. Everything else only reports,
+// Only the event that Holds gets an answer from the overlay. Everything else only reports,
 // and its output is never printed: Claude Code adds SessionStart's output to the Session's
 // context, so whatever is listening on the port mustn't be able to put words there.
-const EVENTS_WITH_ANSWERS = new Set(["PermissionRequest", "PreToolUse"]);
+const EVENTS_WITH_ANSWERS = new Set(["PermissionRequest"]);
 
 async function readStdin() {
   const chunks = [];

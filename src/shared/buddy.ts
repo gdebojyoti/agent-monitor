@@ -60,6 +60,7 @@ export interface StepDetails {
  * VS Code can answer it, and it stays until the Session moves on.
  */
 export interface PermissionHold {
+  kind: "permission";
   /** Unique across all Buddies. Names the Hold when answering it. */
   id: number;
   toolName: string;
@@ -82,6 +83,50 @@ export interface PermissionHold {
   subagent: Subagent | null;
 }
 
+export interface QuestionOption {
+  label: string;
+  /** Empty if Claude didn't give one. */
+  description: string;
+}
+
+/** One question of an AskUserQuestion call, which can ask several at once. */
+export interface Question {
+  /** The question's text. The answer to it is keyed by this text. */
+  question: string;
+  /** A short tag for the question, such as "Colour". Empty if Claude didn't give one. */
+  header: string;
+  options: readonly QuestionOption[];
+  /** Whether the user may choose several options rather than one. */
+  multiSelect: boolean;
+}
+
+/**
+ * A question waiting on the user (AskUserQuestion). It comes as a PermissionRequest, so it's Held
+ * and falls through as a permission prompt does, and VS Code shows it at the same time.
+ */
+export interface QuestionHold {
+  kind: "question";
+  /** Unique across all Buddies, permission prompts included. Names the Hold when answering it. */
+  id: number;
+  /** All the questions of the call, answered together. */
+  questions: readonly Question[];
+  status: "held" | "fallen-through";
+  /** The Subagent that asked, or null if the Session asked itself. */
+  subagent: Subagent | null;
+}
+
+/** A permission prompt or question waiting on the user. */
+export type Hold = PermissionHold | QuestionHold;
+
+/**
+ * The user's answer to one question: the labels of the options chosen, and any text typed into
+ * "Other" ("" for none). A single-select question takes one option or the text, not both.
+ */
+export interface QuestionAnswer {
+  options: readonly string[];
+  other: string;
+}
+
 /** The ways the user can answer a permission prompt in the overlay, in the order they're offered. */
 export const PERMISSION_ANSWERS = ["allow", "always-allow", "deny"] as const;
 
@@ -92,12 +137,12 @@ export interface Buddy {
   label: BuddyLabel;
   /** A colour from the fixed palette, stable for the Session's lifetime. */
   colour: string;
-  /** Needs you whenever the Buddy has a permission prompt, held or fallen through. */
+  /** Needs you whenever the Buddy has a permission prompt or question, held or fallen through. */
   state: SessionState;
   /** The Session's latest Steps, oldest first, at most 200 of them. */
   steps: readonly Step[];
-  /** The Session's permission prompts waiting on the user, oldest first. */
-  holds: readonly PermissionHold[];
+  /** The Session's permission prompts and questions waiting on the user, oldest first. */
+  holds: readonly Hold[];
 }
 
 /**

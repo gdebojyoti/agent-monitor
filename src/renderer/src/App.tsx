@@ -5,6 +5,8 @@ import {
   type BuddySnapshot,
   type PermissionAnswer,
   type PermissionHold,
+  type QuestionAnswer,
+  type QuestionHold,
   type SessionState,
   type Step,
   type StepDetails,
@@ -265,7 +267,7 @@ function StepList({ buddy }: { buddy: Buddy }) {
       aria-label={`Steps of ${buddy.label.folder || "this Session"}`}
       onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
       // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
-      // list doesn't undo it. The window never has keyboard focus, so the wheel and scrollbar are the
+      // list doesn't undo it. The window has keyboard focus only while "Other" is typed into, so the wheel and scrollbar are the
       // only ways to scroll. Clicking a Step also lands here, before its click sets a new anchor.
       onWheel={() => (anchor.current = null)}
       onPointerDown={() => (anchor.current = null)}
@@ -367,6 +369,218 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
   );
 }
 
+/**
+ * The text field the overlay last took keyboard focus for, or null. Moving from one "Other" field
+ * to another blurs the first only after the second has taken focus, so the first mustn't give it up.
+ */
+let focusOwner: object | null = null;
+
+/**
+ * Lets the overlay take keyboard focus for a text field, only once the user clicks into it, and
+ * gives it up when they leave the field. The overlay never takes focus any other way.
+ */
+function useKeyboardWhileTyping() {
+  const ref = useRef<HTMLInputElement>(null);
+  const focusTaken = useRef(false);
+  const release = () => {
+    if (!focusTaken.current) return;
+    focusTaken.current = false;
+    if (focusOwner !== ref) return;
+    focusOwner = null;
+    void window.agentMonitor.setKeyboardFocus(false);
+  };
+  // The field goes away when its question is answered or falls through, which fires no blur.
+  useEffect(() => release, []);
+  return {
+    ref,
+    onMouseDown: (e: React.MouseEvent<HTMLInputElement>) => {
+      if (focusTaken.current) return;
+      // The window can't take focus yet, so focusing the field now would do nothing. It's
+      // focused once the window can.
+      e.preventDefault();
+      focusTaken.current = true;
+      focusOwner = ref;
+      void window.agentMonitor.setKeyboardFocus(true).then(() => ref.current?.focus());
+    },
+    onBlur: release,
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Escape") e.currentTarget.blur();
+    },
+  };
+}
+
+const NO_ANSWER: QuestionAnswer = { options: [], other: "" };
+
+/** Whether an answer chooses something: an option, or text typed into Other. */
+const hasChoice = (answer: QuestionAnswer) => answer.options.length > 0 || answer.other.trim() !== "";
+
+/**
+ * A question on its Buddy. While it's held, the user can answer it here: one click for a lone
+ * single-select question, otherwise choices for every question and then Submit. Once it has fallen
+ * through, only VS Code can answer it, and it stays until the Session moves on.
+ */
+function QuestionPrompt({ hold }: { hold: QuestionHold }) {
+  const [answers, setAnswers] = useState<readonly QuestionAnswer[]>(() => hold.questions.map(() => NO_ANSWER));
+  const [sending, setSending] = useState(false);
+  const oneClick = hold.questions.length === 1 && !hold.questions[0]!.multiSelect;
+  const complete = answers.every(hasChoice);
+  const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
+  const held = hold.status === "held";
+
+  const send = (final: readonly QuestionAnswer[]) => {
+    setSending(true);
+    // If the Hold ended meanwhile, the next snapshot replaces or removes this question.
+    window.agentMonitor.answerQuestion(hold.id, final).then(
+      () => setSending(false),
+      (error: unknown) => {
+        console.error("Agent Monitor: couldn't send a question's answers", error);
+        setSending(false);
+      },
+    );
+  };
+  const update = (index: number, change: (answer: QuestionAnswer) => QuestionAnswer) =>
+    setAnswers((current) => current.map((answer, i) => (i === index ? change(answer) : answer)));
+  const choose = (index: number, label: string) => {
+    const question = hold.questions[index]!;
+    if (oneClick) return send([{ options: [label], other: "" }]);
+    update(index, (answer) =>
+      question.multiSelect
+        ? {
+            ...answer,
+            options: answer.options.includes(label)
+              ? answer.options.filter((o) => o !== label)
+              : [...answer.options, label],
+          }
+        : // A single-select question takes one option or the Other text, not both.
+          { options: [label], other: "" },
+    );
+  };
+  const typeOther = (index: number, text: string) =>
+    update(index, (answer) => (hold.questions[index]!.multiSelect ? { ...answer, other: text } : { options: [], other: text }));
+
+  return (
+    <form
+      className={`hold hold--${hold.status} question`}
+      aria-label="Question"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (held && complete && !sending) send(answers);
+      }}
+    >
+      <p className="hold__ask">{asker} asks</p>
+      {hold.questions.map((question, index) => (
+        <QuestionField
+          key={index}
+          question={question}
+          answer={answers[index] ?? NO_ANSWER}
+          held={held}
+          disabled={sending}
+          onChoose={(label) => choose(index, label)}
+          onTypeOther={(text) => typeOther(index, text)}
+        />
+      ))}
+      {!held ? (
+        <p className="hold__fallen-through">Answer in VS Code</p>
+      ) : (
+        // A lone single-select question is answered by clicking an option, unless Other is used.
+        (!oneClick || hasChoice(answers[0] ?? NO_ANSWER)) && (
+          <div className="hold__answers">
+            <button type="submit" className="hold__answer hold__answer--allow" disabled={sending || !complete}>
+              Submit
+            </button>
+          </div>
+        )
+      )}
+    </form>
+  );
+}
+
+function QuestionField({
+  question,
+  answer,
+  held,
+  disabled,
+  onChoose,
+  onTypeOther,
+}: {
+  question: QuestionHold["questions"][number];
+  answer: QuestionAnswer;
+  /** False once the question has fallen through: it's shown, but only VS Code can answer it. */
+  held: boolean;
+  disabled: boolean;
+  onChoose: (label: string) => void;
+  onTypeOther: (text: string) => void;
+}) {
+  const legend = (
+    <legend className="question__text">
+      {question.header && <span className="question__header">{question.header}</span>}
+      {question.question}
+    </legend>
+  );
+  if (!held) {
+    // Plain text, not buttons, and with no earlier choice marked: nothing was sent from here.
+    return (
+      <fieldset className="question__field">
+        {legend}
+        <ul className="question__listed">
+          {question.options.map((option) => (
+            <li key={option.label}>
+              <span className="question__label">{option.label}</span>
+              {option.description && <span className="question__description">{option.description}</span>}
+            </li>
+          ))}
+        </ul>
+      </fieldset>
+    );
+  }
+  return (
+    <fieldset className="question__field" disabled={disabled}>
+      {legend}
+      {question.multiSelect && <p className="question__hint">Choose any</p>}
+      <div className="question__options">
+        {question.options.map((option) => {
+          const chosen = answer.options.includes(option.label);
+          return (
+            <button
+              key={option.label}
+              type="button"
+              className={`question__option${chosen ? " question__option--chosen" : ""}`}
+              aria-pressed={chosen}
+              onClick={() => onChoose(option.label)}
+            >
+              {question.multiSelect && (
+                <span className="question__tick" aria-hidden="true">
+                  {chosen ? "☑" : "☐"}
+                </span>
+              )}
+              <span className="question__label">{option.label}</span>
+              {option.description && <span className="question__description">{option.description}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <OtherField question={question.question} text={answer.other} onType={onTypeOther} />
+    </fieldset>
+  );
+}
+
+/** The free-text "Other" answer: the only place the overlay takes keyboard focus. */
+function OtherField({ question, text, onType }: { question: string; text: string; onType: (text: string) => void }) {
+  // Its own component, so the overlay gives focus back whenever the field goes away.
+  const typing = useKeyboardWhileTyping();
+  return (
+    <input
+      {...typing}
+      className="question__other"
+      type="text"
+      placeholder="Other…"
+      aria-label={`Other answer to: ${question}`}
+      value={text}
+      onChange={(e) => onType(e.target.value)}
+    />
+  );
+}
+
 function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onToggle: () => void }) {
   const { label, colour, state, holds } = buddy;
   return (
@@ -381,9 +595,13 @@ function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onT
         </span>
         <span className="buddy__state">{STATE_TEXT[state]}</span>
       </button>
-      {holds.map((hold) => (
-        <PermissionPrompt key={hold.id} hold={hold} />
-      ))}
+      {holds.map((hold) =>
+        hold.kind === "question" ? (
+          <QuestionPrompt key={hold.id} hold={hold} />
+        ) : (
+          <PermissionPrompt key={hold.id} hold={hold} />
+        ),
+      )}
       {open && <StepList buddy={buddy} />}
     </li>
   );
