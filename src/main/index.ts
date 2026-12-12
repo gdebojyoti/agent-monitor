@@ -61,7 +61,7 @@ function createOverlayWindow(core: OverlayCore) {
       backgroundThrottling: false,
     },
   });
-  window.setAlwaysOnTop(true, "screen-saver");
+  keepOnTop(window);
   window.once("ready-to-show", () => window.showInactive());
   // Once the user clicks away from the "Other" field's window, the overlay stops taking focus again.
   window.on("blur", () => window.setFocusable(false));
@@ -105,10 +105,21 @@ function setKeyboardFocus(wanted: boolean) {
     overlay.setFocusable(true);
     overlay.focus();
   } else {
-    // Hands focus back to the window underneath, as the user would expect after answering.
-    if (overlay.isFocused()) overlay.blur();
+    if (overlay.isFocused()) {
+      // Hands focus back to the app the user was in. On Windows, blur() activates the next visible
+      // window below the overlay. While the overlay is always on top, that's another always-on-top
+      // window, such as the taskbar. Out of always-on-top, the overlay sits just above the app that
+      // was active before it, so that app gets the focus.
+      overlay.setAlwaysOnTop(false);
+      overlay.blur();
+      keepOnTop(overlay);
+    }
     overlay.setFocusable(false);
   }
+}
+
+function keepOnTop(window: BrowserWindow) {
+  window.setAlwaysOnTop(true, "screen-saver");
 }
 
 /** One line per event, e.g. "12:04:31.207 SessionStart 9ffb66ad source=startup → idle". */
