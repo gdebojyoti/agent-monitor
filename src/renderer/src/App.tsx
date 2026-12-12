@@ -267,7 +267,7 @@ function StepList({ buddy }: { buddy: Buddy }) {
       aria-label={`Steps of ${buddy.label.folder || "this Session"}`}
       onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
       // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
-      // list doesn't undo it. The window never has keyboard focus, so the wheel and scrollbar are the
+      // list doesn't undo it. The window has keyboard focus only while "Other" is typed into, so the wheel and scrollbar are the
       // only ways to scroll. Clicking a Step also lands here, before its click sets a new anchor.
       onWheel={() => (anchor.current = null)}
       onPointerDown={() => (anchor.current = null)}
@@ -371,7 +371,7 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
 
 /**
  * Lets the overlay take keyboard focus for a text field, only once the user clicks into it, and
- * gives focus back when they leave it. The overlay never takes focus any other way.
+ * gives it up when they leave the field. The overlay never takes focus any other way.
  */
 function useKeyboardWhileTyping() {
   const ref = useRef<HTMLInputElement>(null);

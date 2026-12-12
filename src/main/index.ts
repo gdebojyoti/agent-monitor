@@ -98,14 +98,18 @@ function isQuestionAnswers(value: unknown): value is QuestionAnswer[] {
   );
 }
 
-/** Lets the overlay take keyboard focus while the user types into a text field, then gives it back. */
+/**
+ * Lets the overlay take keyboard focus while the user types into a text field, then stops it
+ * taking focus again. Windows doesn't hand focus back to the app the user was in, and the overlay
+ * can't name that app without a native library, so the user clicks back into it.
+ */
 function setKeyboardFocus(wanted: boolean) {
   if (!overlay) return;
   if (wanted) {
     overlay.setFocusable(true);
     overlay.focus();
   } else {
-    // Hands focus back to the window underneath, as the user would expect after answering.
+    // So keys typed next don't go to the overlay, whose field has gone.
     if (overlay.isFocused()) overlay.blur();
     overlay.setFocusable(false);
   }
