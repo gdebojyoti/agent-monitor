@@ -1210,6 +1210,11 @@ describe("overlay core", () => {
       ["no input at all", undefined],
       // Answers are keyed by question text, so one answer would overwrite the other.
       ["the same question text twice", { questions: [colours, { ...fruits, question: colours.question }] }],
+      // The answer names the option by its label, which would match both.
+      [
+        "two options with the same label",
+        { questions: [{ ...fruits, options: [...fruits.options, { label: "Apple", description: "Green." }] }] },
+      ],
     ])("doesn't Hold a question with %s, leaving it to VS Code", async (_, toolInput) => {
       await post(fixture("UserPromptSubmit", session));
 

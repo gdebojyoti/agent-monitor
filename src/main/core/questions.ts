@@ -10,7 +10,8 @@ export const QUESTION_TOOL = "AskUserQuestion";
 /**
  * The questions of an AskUserQuestion call, or null if its input doesn't have the shape the
  * overlay can show and answer. Such a question isn't Held, so VS Code alone shows it. That
- * includes two questions with the same text: answers are keyed by text, so one would be lost.
+ * includes two questions with the same text, as answers are keyed by text and one would be lost,
+ * and two options of one question with the same label, as the answer would match both.
  */
 export function parseQuestions(toolInput: unknown): readonly Question[] | null {
   if (!isRecord(toolInput) || !Array.isArray(toolInput.questions) || toolInput.questions.length === 0) return null;
@@ -23,6 +24,7 @@ export function parseQuestions(toolInput: unknown): readonly Question[] | null {
     const options: QuestionOption[] = [];
     for (const option of item.options) {
       if (!isRecord(option) || typeof option.label !== "string") return null;
+      if (options.some((o) => o.label === option.label)) return null;
       const description = typeof option.description === "string" ? option.description : "";
       options.push(Object.freeze({ label: option.label, description }));
     }
