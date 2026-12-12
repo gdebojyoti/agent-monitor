@@ -9,13 +9,17 @@ export const QUESTION_TOOL = "AskUserQuestion";
 
 /**
  * The questions of an AskUserQuestion call, or null if its input doesn't have the shape the
- * overlay can show and answer. Such a question isn't Held, so VS Code alone shows it.
+ * overlay can show and answer. Such a question isn't Held, so VS Code alone shows it. That
+ * includes two questions with the same text: answers are keyed by text, so one would be lost.
  */
 export function parseQuestions(toolInput: unknown): readonly Question[] | null {
   if (!isRecord(toolInput) || !Array.isArray(toolInput.questions) || toolInput.questions.length === 0) return null;
   const questions: Question[] = [];
+  const texts = new Set<string>();
   for (const item of toolInput.questions) {
     if (!isRecord(item) || typeof item.question !== "string" || !Array.isArray(item.options)) return null;
+    if (texts.has(item.question)) return null;
+    texts.add(item.question);
     const options: QuestionOption[] = [];
     for (const option of item.options) {
       if (!isRecord(option) || typeof option.label !== "string") return null;
@@ -47,7 +51,8 @@ export function answersFor(
   answers: readonly QuestionAnswer[],
 ): Record<string, string> | null {
   if (answers.length !== questions.length) return null;
-  const map: Record<string, string> = {};
+  // No prototype, so any question text is an ordinary key: on a plain object, "__proto__" isn't.
+  const map: Record<string, string> = Object.create(null);
   for (const [i, question] of questions.entries()) {
     const answer = answers[i]!;
     const chosen = new Set(answer.options);

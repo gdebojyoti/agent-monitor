@@ -370,6 +370,12 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
 }
 
 /**
+ * The text field the overlay last took keyboard focus for, or null. Moving from one "Other" field
+ * to another blurs the first only after the second has taken focus, so the first mustn't give it up.
+ */
+let focusOwner: object | null = null;
+
+/**
  * Lets the overlay take keyboard focus for a text field, only once the user clicks into it, and
  * gives it up when they leave the field. The overlay never takes focus any other way.
  */
@@ -379,6 +385,8 @@ function useKeyboardWhileTyping() {
   const release = () => {
     if (!focusTaken.current) return;
     focusTaken.current = false;
+    if (focusOwner !== ref) return;
+    focusOwner = null;
     void window.agentMonitor.setKeyboardFocus(false);
   };
   // The field goes away when its question is answered or falls through, which fires no blur.
@@ -391,6 +399,7 @@ function useKeyboardWhileTyping() {
       // focused once the window can.
       e.preventDefault();
       focusTaken.current = true;
+      focusOwner = ref;
       void window.agentMonitor.setKeyboardFocus(true).then(() => ref.current?.focus());
     },
     onBlur: release,

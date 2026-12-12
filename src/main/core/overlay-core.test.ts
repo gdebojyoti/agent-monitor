@@ -1133,6 +1133,15 @@ describe("overlay core", () => {
       );
     });
 
+    it("answers a question whatever its text, even text JavaScript objects treat specially", async () => {
+      const { response } = await hold(asking([{ ...colours, question: "__proto__" }]));
+
+      expect(core.answerQuestion(holds()[0]!.id, [{ options: ["Red"], other: "" }])).toBe(true);
+
+      const { answers } = JSON.parse((await response).body).hookSpecificOutput.decision.updatedInput;
+      expect(Object.entries(answers)).toEqual([["__proto__", "Red"]]);
+    });
+
     it.each([
       ["no answer for the second question", [{ options: ["Red"], other: "" }]],
       [
@@ -1199,6 +1208,8 @@ describe("overlay core", () => {
       ["a question with no options", { questions: [{ question: "Why?", header: "Why" }] }],
       ["an option with no label", { questions: [{ ...colours, options: [{ description: "Unnamed." }] }] }],
       ["no input at all", undefined],
+      // Answers are keyed by question text, so one answer would overwrite the other.
+      ["the same question text twice", { questions: [colours, { ...fruits, question: colours.question }] }],
     ])("doesn't Hold a question with %s, leaving it to VS Code", async (_, toolInput) => {
       await post(fixture("UserPromptSubmit", session));
 
