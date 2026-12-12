@@ -1314,6 +1314,37 @@ describe("overlay core", () => {
       expect(opened[1]).toMatch(/^link /);
     });
 
+    it("finishes one jump back before starting the next, so a link can't land in the next Session's window", async () => {
+      const OTHER_ID = "other-session";
+      await post(fixture("SessionStart-startup"));
+      await post(fixture("SessionStart-startup", { session_id: OTHER_ID, cwd: "C:\\work\\other" }));
+      let finishWindow = () => {};
+      windowFinished = new Promise((resolve) => (finishWindow = resolve));
+
+      const first = core.jumpBack(SESSION_ID);
+      const second = core.jumpBack(OTHER_ID);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(opened).toEqual(["window C:\\work\\agent-monitor"]);
+
+      finishWindow();
+      await Promise.all([first, second]);
+      expect(opened).toEqual([
+        "window C:\\work\\agent-monitor",
+        `link vscode://anthropic.claude-code/open?session=${SESSION_ID}`,
+        "window C:\\work\\other",
+        `link vscode://anthropic.claude-code/open?session=${OTHER_ID}`,
+      ]);
+    });
+
+    it("goes on to the next jump back after one fails", async () => {
+      await post(fixture("SessionStart-startup"));
+      failingCalls.add("window");
+
+      await Promise.all([core.jumpBack(SESSION_ID), core.jumpBack(SESSION_ID)]);
+
+      expect(opened).toEqual(["window C:\\work\\agent-monitor", "window C:\\work\\agent-monitor"]);
+    });
+
     it("still brings the window forward, and fails quietly, when the Session's link fails", async () => {
       await post(fixture("SessionStart-startup"));
       failingCalls.add("link");

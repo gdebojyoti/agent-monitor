@@ -153,7 +153,7 @@ export interface OverlayCore {
   answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): boolean;
   /**
    * Jumps back to a Session in VS Code: brings its folder's window forward, then opens its tab.
-   * Never rejects.
+   * Jump backs asked for while one is running wait their turn. Never rejects.
    */
   jumpBack(sessionId: string): Promise<void>;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
@@ -450,7 +450,20 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     return true;
   }
 
-  async function jumpBack(sessionId: string): Promise<void> {
+  /** Settles when the last jump back asked for has finished. */
+  let jumpsDone: Promise<void> = Promise.resolve();
+
+  /**
+   * Jump backs run one at a time. Otherwise a second Session's window could come forward before the
+   * first Session's link opens, and the link would start an empty Session in that window.
+   */
+  function jumpBack(sessionId: string): Promise<void> {
+    // jumpOnce never rejects, so one failed jump back doesn't stop the next.
+    jumpsDone = jumpsDone.then(() => jumpOnce(sessionId));
+    return jumpsDone;
+  }
+
+  async function jumpOnce(sessionId: string): Promise<void> {
     const session = sessions.get(sessionId);
     // Without the folder, no window can be brought forward, and the link would open in whichever is in front.
     if (!session?.cwd) return;
