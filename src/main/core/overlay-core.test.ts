@@ -2,11 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BuddySnapshot } from "../../shared/buddy";
+import type { BuddySnapshot, PermissionHold, QuestionHold } from "../../shared/buddy";
 import {
   BUDDY_PALETTE,
   createOverlayCore,
-  PERMISSION_HOLD_MS,
+  HOLD_MS,
   SECRET_HEADER,
   type DebugEntry,
   type OverlayCore,
@@ -656,7 +656,8 @@ describe("overlay core", () => {
   describe("permission Holds", () => {
     const session = { session_id: "asking" };
     const buddy = (sessionId = "asking") => core.getBuddies().find((b) => b.sessionId === sessionId);
-    const holds = (sessionId = "asking") => buddy(sessionId)?.holds ?? [];
+    const holds = (sessionId = "asking") =>
+      (buddy(sessionId)?.holds ?? []).filter((h): h is PermissionHold => h.kind === "permission");
 
     it("Holds a PermissionRequest and shows its tool and input on the Buddy as Needs you", async () => {
       await post(fixture("UserPromptSubmit", session));
@@ -665,6 +666,7 @@ describe("overlay core", () => {
       expect(buddy()?.state).toBe("needs-you");
       expect(holds()).toEqual([
         {
+          kind: "permission",
           id: expect.any(Number),
           toolName: "PowerShell",
           summary: "npm --version",
@@ -791,17 +793,6 @@ describe("overlay core", () => {
       expect(holds()).toHaveLength(2);
     });
 
-    it("doesn't Hold a PermissionRequest for AskUserQuestion, nor change the Buddy", async () => {
-      // Claude Code sends it right after the question's PreToolUse, which Holds the question itself.
-      await post(fixture("UserPromptSubmit", session));
-      const before = buddy();
-
-      const res = await post(fixture("PermissionRequest-AskUserQuestion", session));
-
-      expect(res).toEqual({ status: 200, body: "" });
-      expect(buddy()).toEqual(before);
-    });
-
     it("shows a Subagent's permission prompt on its parent Session's Buddy", async () => {
       await post(fixture("SubagentStart-general-purpose", session));
       await hold(fixture("PermissionRequest-PowerShell-subagent-suggestions", session));
@@ -840,7 +831,7 @@ describe("overlay core", () => {
         await post(fixture("UserPromptSubmit", session));
         const first = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
         // The second and third prompts arrive a quarter of the Hold after the first.
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 4);
+        await vi.advanceTimersByTimeAsync(HOLD_MS / 4);
         const second = await hold(fixture("PermissionRequest-Bash-suggestions", session));
         const third = await hold(fixture("PermissionRequest-Grep-suggestions", session));
         const [, bash, grep] = holds();
@@ -851,7 +842,7 @@ describe("overlay core", () => {
         expect(buddy()?.state).toBe("needs-you");
 
         // The first prompt's Hold ends; the second still has a quarter of its own left.
-        await vi.advanceTimersByTimeAsync((PERMISSION_HOLD_MS * 3) / 4);
+        await vi.advanceTimersByTimeAsync((HOLD_MS * 3) / 4);
         expect(await first.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => [h.toolName, h.status])).toEqual([
           ["PowerShell", "fallen-through"],
@@ -866,14 +857,14 @@ describe("overlay core", () => {
 
       it("Holds prompts from different Sessions independently", async () => {
         const mine = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
+        await vi.advanceTimersByTimeAsync(HOLD_MS / 2);
         const theirs = await hold(fixture("PermissionRequest-PowerShell-suggestions", { session_id: "other" }));
 
         await post(fixture("PostToolUse-PowerShell", { session_id: "other" }));
         expect(await theirs.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => h.status)).toEqual(["held"]);
 
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS / 2);
+        await vi.advanceTimersByTimeAsync(HOLD_MS / 2);
         expect(await mine.response).toEqual({ status: 200, body: "" });
         expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
         expect(holds("other")).toEqual([]);
@@ -975,7 +966,7 @@ describe("overlay core", () => {
         const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
         const [held] = holds();
 
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS - 1);
+        await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
         expect(holds().map((h) => h.status)).toEqual(["held"]);
 
         await vi.advanceTimersByTimeAsync(1);
@@ -989,7 +980,7 @@ describe("overlay core", () => {
       it("clears a fallen-through prompt when its tool call finishes after Allow in VS Code", async () => {
         await post(fixture("UserPromptSubmit", session));
         await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
+        await vi.advanceTimersByTimeAsync(HOLD_MS);
 
         await post(fixture("PostToolUse-PowerShell", session));
 
@@ -1004,7 +995,7 @@ describe("overlay core", () => {
         // Deny in VS Code sends no event at all, so the Session moving on is the first sign of it.
         await post(fixture("UserPromptSubmit", session));
         await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
-        await vi.advanceTimersByTimeAsync(PERMISSION_HOLD_MS);
+        await vi.advanceTimersByTimeAsync(HOLD_MS);
         await post(fixture("Stop", session));
         expect(buddy()?.state).toBe("needs-you");
 
@@ -1022,6 +1013,235 @@ describe("overlay core", () => {
       expect(core.answerPermission(held!.id + 1, "allow")).toBe(false);
       expect(core.answerPermission(held!.id, "allow")).toBe(true);
       expect(core.answerPermission(held!.id, "deny")).toBe(false);
+    });
+  });
+
+  describe("question Holds", () => {
+    // A question comes as a PermissionRequest for AskUserQuestion. VS Code shows it at the same
+    // time, and whichever is answered first wins, as for a permission prompt.
+    const session = { session_id: "asking" };
+    const buddy = () => core.getBuddies().find((b) => b.sessionId === "asking");
+    const holds = () => (buddy()?.holds ?? []).filter((h): h is QuestionHold => h.kind === "question");
+
+    it("Holds a question and shows it with its options on the Buddy as Needs you", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
+
+      expect(buddy()?.state).toBe("needs-you");
+      expect(holds()).toEqual([
+        {
+          kind: "question",
+          id: expect.any(Number),
+          questions: [
+            {
+              question: "What is your favourite colour?",
+              header: "Colour",
+              options: [
+                { label: "Red", description: "Warm and bold." },
+                { label: "Green", description: "Calm and natural." },
+                { label: "Blue", description: "Cool and steady." },
+                { label: "Yellow", description: "Bright and cheerful." },
+              ],
+              multiSelect: false,
+            },
+          ],
+          status: "held",
+          subagent: null,
+        },
+      ]);
+      expect(await stillWaiting(response)).toBe(true);
+    });
+
+    const recorded = fixture("PermissionRequest-AskUserQuestion").tool_input as { questions: Payload[] };
+
+    /** The PermissionRequest hook output that answers `questions` with `answers`. */
+    const answered = (questions: unknown, answers: Record<string, string>) => ({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "allow", updatedInput: { questions, answers } },
+      },
+    });
+
+    it("answers a single-select question with the option chosen, and the Buddy goes back to Working", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
+
+      expect(core.answerQuestion(holds()[0]!.id, [{ options: ["Green"], other: "" }])).toBe(true);
+
+      const res = await response;
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.body)).toEqual(
+        answered(recorded.questions, { "What is your favourite colour?": "Green" }),
+      );
+      expect(buddy()?.state).toBe("working");
+      expect(holds()).toEqual([]);
+    });
+
+    // Only single-select questions were recorded, so the others are built from the recorded shape.
+    const asking = (questions: Payload[]) =>
+      fixture("PermissionRequest-AskUserQuestion", { ...session, tool_input: { questions } });
+    const colours = recorded.questions[0]!;
+    const fruits = {
+      question: "Which fruits do you like?",
+      header: "Fruit",
+      options: [
+        { label: "Apple", description: "Crisp." },
+        { label: "Banana", description: "Soft." },
+        { label: "Cherry", description: "Small." },
+      ],
+      multiSelect: true,
+    };
+
+    it("answers a multi-select question with the options ticked, joined with commas in the order they're listed", async () => {
+      const { response } = await hold(asking([fruits]));
+
+      expect(core.answerQuestion(holds()[0]!.id, [{ options: ["Cherry", "Apple"], other: "" }])).toBe(true);
+
+      expect(JSON.parse((await response).body)).toEqual(
+        answered([fruits], { "Which fruits do you like?": "Apple, Cherry" }),
+      );
+    });
+
+    it.each([
+      ["a single-select question", colours, [], "What is your favourite colour?", "Purple"],
+      ["a multi-select question (after the options ticked)", fruits, ["Banana"], "Which fruits do you like?", "Banana, Purple"],
+    ])("answers %s with the text typed into Other", async (_, question, options, text, expected) => {
+      const { response } = await hold(asking([question]));
+
+      expect(core.answerQuestion(holds()[0]!.id, [{ options, other: "  Purple " }])).toBe(true);
+
+      expect(JSON.parse((await response).body)).toEqual(answered([question], { [text]: expected }));
+    });
+
+    it("shows every question of a call that asks several, and answers them together", async () => {
+      const { response } = await hold(asking([colours, fruits]));
+      expect(holds()[0]!.questions.map((q) => [q.header, q.multiSelect])).toEqual([
+        ["Colour", false],
+        ["Fruit", true],
+      ]);
+
+      core.answerQuestion(holds()[0]!.id, [
+        { options: ["Blue"], other: "" },
+        { options: ["Apple", "Banana"], other: "" },
+      ]);
+
+      expect(JSON.parse((await response).body)).toEqual(
+        answered([colours, fruits], {
+          "What is your favourite colour?": "Blue",
+          "Which fruits do you like?": "Apple, Banana",
+        }),
+      );
+    });
+
+    it.each([
+      ["no answer for the second question", [{ options: ["Red"], other: "" }]],
+      [
+        "more answers than questions",
+        [
+          { options: ["Red"], other: "" },
+          { options: ["Apple"], other: "" },
+          { options: ["Apple"], other: "" },
+        ],
+      ],
+      ["an option the question doesn't have", [{ options: ["Purple"], other: "" }, { options: ["Apple"], other: "" }]],
+      ["two options for a single-select question", [{ options: ["Red", "Blue"], other: "" }, { options: ["Apple"], other: "" }]],
+      ["an option and Other for a single-select question", [{ options: ["Red"], other: "Purple" }, { options: ["Apple"], other: "" }]],
+      ["nothing chosen", [{ options: ["Red"], other: "" }, { options: [], other: "  " }]],
+    ])("refuses answers with %s, and keeps Holding", async (_, answers) => {
+      const { response } = await hold(asking([colours, fruits]));
+
+      expect(core.answerQuestion(holds()[0]!.id, answers)).toBe(false);
+
+      expect(holds().map((h) => h.status)).toEqual(["held"]);
+      expect(await stillWaiting(response)).toBe(true);
+    });
+
+    it("answers a question only as a question, and a permission prompt only as one", async () => {
+      await hold(asking([colours]));
+      await hold(fixture("PermissionRequest-Bash-suggestions", session));
+      const [question, permission] = buddy()!.holds;
+
+      expect(core.answerPermission(question!.id, "allow")).toBe(false);
+      expect(core.answerQuestion(permission!.id, [{ options: ["Red"], other: "" }])).toBe(false);
+      expect(buddy()!.holds).toHaveLength(2);
+    });
+
+    it("ends the Hold when the question is answered in VS Code, though its PostToolUse adds the answers to the input", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
+
+      await post(fixture("PostToolUse-AskUserQuestion", session));
+
+      expect(await response).toEqual({ status: 200, body: "" });
+      expect(holds()).toEqual([]);
+      expect(buddy()?.state).toBe("working");
+    });
+
+    it("recognises the question answered in VS Code by its questions alone, whatever else its PostToolUse adds", async () => {
+      await hold(fixture("PermissionRequest-AskUserQuestion", session));
+      const finished = fixture("PostToolUse-AskUserQuestion", session);
+
+      await post({ ...finished, tool_input: { ...(finished.tool_input as Payload), annotations: { note: "typed" } } });
+
+      expect(holds()).toEqual([]);
+    });
+
+    it("keeps Holding when a different question is answered in VS Code", async () => {
+      await hold(asking([fruits]));
+
+      await post(fixture("PostToolUse-AskUserQuestion", session));
+
+      expect(holds().map((h) => h.status)).toEqual(["held"]);
+    });
+
+    it.each([
+      ["no questions", { questions: [] }],
+      ["a question with no options", { questions: [{ question: "Why?", header: "Why" }] }],
+      ["an option with no label", { questions: [{ ...colours, options: [{ description: "Unnamed." }] }] }],
+      ["no input at all", undefined],
+    ])("doesn't Hold a question with %s, leaving it to VS Code", async (_, toolInput) => {
+      await post(fixture("UserPromptSubmit", session));
+
+      const res = await post(fixture("PermissionRequest-AskUserQuestion", { ...session, tool_input: toolInput }));
+
+      expect(res).toEqual({ status: 200, body: "" });
+      expect(buddy()?.holds).toEqual([]);
+      expect(buddy()?.state).toBe("working");
+    });
+
+    describe("expiry", () => {
+      beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+      afterEach(() => void vi.useRealTimers());
+
+      it("Falls through when the Hold ends: an empty 200, and the Buddy stays Needs you, showing the question it can no longer answer", async () => {
+        await post(fixture("UserPromptSubmit", session));
+        const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
+        const [held] = holds();
+
+        await vi.advanceTimersByTimeAsync(HOLD_MS - 1);
+        expect(holds().map((h) => h.status)).toEqual(["held"]);
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await response).toEqual({ status: 200, body: "" });
+        expect(buddy()?.state).toBe("needs-you");
+        expect(holds()).toEqual([{ ...held, status: "fallen-through" }]);
+        expect(core.answerQuestion(held!.id, [{ options: ["Red"], other: "" }])).toBe(false);
+      });
+
+      it.each([
+        ["its answer in VS Code", "PostToolUse-AskUserQuestion", "working"],
+        ["the next prompt", "UserPromptSubmit", "working"],
+        ["the Session ending", "SessionEnd-other", "ended"],
+      ])("clears a fallen-through question on %s", async (_, next, state) => {
+        await post(fixture("UserPromptSubmit", session));
+        await hold(fixture("PermissionRequest-AskUserQuestion", session));
+        await vi.advanceTimersByTimeAsync(HOLD_MS);
+
+        await post(fixture(next, session));
+
+        expect(holds()).toEqual([]);
+        expect(buddy()?.state).toBe(state);
+      });
     });
   });
 

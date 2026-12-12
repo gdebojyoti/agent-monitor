@@ -15,6 +15,9 @@ const api: AgentMonitorApi = {
     ipcRenderer.invoke(IPC.getStepDetails, sessionId, stepId) as Promise<StepDetails | null>,
   answerPermission: (holdId, answer) =>
     ipcRenderer.invoke(IPC.answerPermission, holdId, answer) as Promise<boolean>,
+  answerQuestion: (holdId, answers) =>
+    ipcRenderer.invoke(IPC.answerQuestion, holdId, answers) as Promise<boolean>,
+  setKeyboardFocus: (wanted) => ipcRenderer.invoke(IPC.keyboardFocus, wanted) as Promise<void>,
   setContentHeight: (height) => ipcRenderer.send(IPC.contentHeight, height),
 };
 

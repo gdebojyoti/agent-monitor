@@ -3,7 +3,7 @@
 // fed by the overlay core over IPC.
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
-import { PERMISSION_ANSWERS, type PermissionAnswer } from "../shared/buddy";
+import { PERMISSION_ANSWERS, type PermissionAnswer, type QuestionAnswer } from "../shared/buddy";
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
 import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
@@ -46,9 +46,9 @@ function createOverlayWindow(core: OverlayCore) {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // Clicking a Buddy or a Step must not take keyboard focus from the app the user is typing in.
-    // When the overlay gets a text field (the "Other" answer), it'll make itself focusable while
-    // that field is in use.
+    // Clicking a Buddy, a Step or an answer must not take keyboard focus from the app the user is
+    // typing in. Only clicking into a question's "Other" field makes the overlay focusable, until
+    // the user is done with it (see IPC.keyboardFocus).
     focusable: false,
     // Shown with showInactive() below, so it never takes keyboard focus on its own.
     show: false,
@@ -63,6 +63,8 @@ function createOverlayWindow(core: OverlayCore) {
   });
   window.setAlwaysOnTop(true, "screen-saver");
   window.once("ready-to-show", () => window.showInactive());
+  // Once the user clicks away from the "Other" field's window, the overlay stops taking focus again.
+  window.on("blur", () => window.setFocusable(false));
 
   const unsubscribe = core.subscribe((snapshot) => {
     if (!window.isDestroyed()) window.webContents.send(IPC.buddiesChanged, snapshot);
@@ -82,6 +84,31 @@ function createOverlayWindow(core: OverlayCore) {
 
 function isPermissionAnswer(value: unknown): value is PermissionAnswer {
   return (PERMISSION_ANSWERS as readonly unknown[]).includes(value);
+}
+
+/** Whether a value from the renderer has the shape of a question's answers. The core checks they fit. */
+function isQuestionAnswers(value: unknown): value is QuestionAnswer[] {
+  return (
+    Array.isArray(value) &&
+    value.every((answer: unknown) => {
+      if (typeof answer !== "object" || answer === null) return false;
+      const { options, other } = answer as Record<string, unknown>;
+      return Array.isArray(options) && options.every((o) => typeof o === "string") && typeof other === "string";
+    })
+  );
+}
+
+/** Lets the overlay take keyboard focus while the user types into a text field, then gives it back. */
+function setKeyboardFocus(wanted: boolean) {
+  if (!overlay) return;
+  if (wanted) {
+    overlay.setFocusable(true);
+    overlay.focus();
+  } else {
+    // Hands focus back to the window underneath, as the user would expect after answering.
+    if (overlay.isFocused()) overlay.blur();
+    overlay.setFocusable(false);
+  }
 }
 
 /** One line per event, e.g. "12:04:31.207 SessionStart 9ffb66ad source=startup → idle". */
@@ -120,6 +147,12 @@ async function start() {
   ipcMain.handle(IPC.answerPermission, (_event, holdId: unknown, answer: unknown) =>
     typeof holdId === "number" && isPermissionAnswer(answer) ? core.answerPermission(holdId, answer) : false,
   );
+  ipcMain.handle(IPC.answerQuestion, (_event, holdId: unknown, answers: unknown) =>
+    typeof holdId === "number" && isQuestionAnswers(answers) ? core.answerQuestion(holdId, answers) : false,
+  );
+  ipcMain.handle(IPC.keyboardFocus, (_event, wanted: unknown) => {
+    if (typeof wanted === "boolean") setKeyboardFocus(wanted);
+  });
   ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
     if (typeof height !== "number" || !Number.isFinite(height)) return;
     contentHeight = Math.ceil(height);
