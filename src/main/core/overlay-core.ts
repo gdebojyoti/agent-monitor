@@ -86,6 +86,8 @@ interface HoldRecord {
 
 interface SessionRecord {
   buddy: Buddy;
+  /** The first `cwd` the Session's events gave, whose VS Code window jump back brings forward. Empty until then. */
+  cwd: string;
   /** The state the Session's events set. The Buddy shows Needs you instead while it has Holds. */
   eventState: SessionState;
   /** Permission prompts and questions waiting on the user, oldest first. */
@@ -110,9 +112,18 @@ export interface DebugEntry {
   outcome: SessionState | "ignored";
 }
 
+/** Brings a Session back up in VS Code. Injected, so tests never launch VS Code. */
+export interface VsCodeOpener {
+  /** Brings forward the VS Code window that has this folder open (`code <cwd>`). Resolves once it has finished. */
+  openWindow(cwd: string): Promise<void>;
+  /** Opens a `vscode://` link, which goes to whichever VS Code window is in front. */
+  openSessionLink(url: string): Promise<void>;
+}
+
 export interface OverlayCoreOptions {
   /** The shared secret every hook request must carry in the `x-agent-monitor-secret` header. */
   secret: string;
+  opener: VsCodeOpener;
   /** Called with a description of every accepted event, in the order it arrived. */
   debug?: (entry: DebugEntry) => void;
 }
@@ -140,6 +151,11 @@ export interface OverlayCore {
    * isn't a question still held, or the answers don't fit its questions.
    */
   answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): boolean;
+  /**
+   * Jumps back to a Session in VS Code: brings its folder's window forward, then opens its tab.
+   * Never rejects.
+   */
+  jumpBack(sessionId: string): Promise<void>;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
   subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
 }
@@ -212,7 +228,15 @@ function describeEvent(payload: HookPayload, outcome: DebugEntry["outcome"]): De
   return entry;
 }
 
-export function createOverlayCore({ secret, debug }: OverlayCoreOptions): OverlayCore {
+/**
+ * The Claude Code extension's link to one Session's tab. Undocumented: found in the extension's code
+ * (version 2.1.341), so it may stop working after an update.
+ */
+function sessionLink(sessionId: string): string {
+  return `vscode://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`;
+}
+
+export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions): OverlayCore {
   const sessions = new Map<string, SessionRecord>();
   const listeners = new Set<(snapshot: BuddySnapshot) => void>();
   let sessionsSeen = 0;
@@ -249,6 +273,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
           steps: [],
           holds: [],
         },
+        cwd: "",
         eventState: STATE_WHEN_FIRST_SEEN_MIDWAY,
         holds: [],
         awaitingFirstPrompt:
@@ -258,6 +283,8 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
       };
       sessions.set(sessionId, session);
     }
+    // Later events can come from a folder Claude moved into, which may have no window of its own.
+    if (!session.cwd && typeof payload.cwd === "string") session.cwd = payload.cwd;
     const subagent: Subagent | null = subagentId
       ? (runningSubagent ?? { id: subagentId, type: typeof payload.agent_type === "string" ? payload.agent_type : "" })
       : null;
@@ -423,6 +450,27 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     return true;
   }
 
+  async function jumpBack(sessionId: string): Promise<void> {
+    const session = sessions.get(sessionId);
+    // Without the folder, no window can be brought forward, and the link would open in whichever is in front.
+    if (!session?.cwd) return;
+    // The link goes to whichever VS Code window is in front, so the Session's window comes first.
+    // Opened in another folder's window, the link starts an empty new Session there.
+    try {
+      await opener.openWindow(session.cwd);
+    } catch (error) {
+      console.error("Agent Monitor: couldn't bring the Session's VS Code window forward", error);
+      return;
+    }
+    try {
+      await opener.openSessionLink(sessionLink(sessionId));
+    } catch (error) {
+      // The link is undocumented, so it may stop working after an extension update. The window
+      // has already come forward, which is the most jump back can still do.
+      console.error("Agent Monitor: couldn't open the Session's tab in VS Code", error);
+    }
+  }
+
   /** Brings the Buddy's state and Holds up to date with the Session's. */
   function refreshBuddy(session: SessionRecord) {
     session.buddy = freezeBuddy({
@@ -521,6 +569,7 @@ export function createOverlayCore({ secret, debug }: OverlayCoreOptions): Overla
     },
     answerPermission,
     answerQuestion,
+    jumpBack,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
