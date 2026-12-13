@@ -1,7 +1,6 @@
 // The real opener for jump back: VS Code's `code` command and the Claude Code extension's link.
 // Windows only, as the overlay is.
 import { execFile } from "node:child_process";
-import path from "node:path";
 import { shell } from "electron";
 import type { VsCodeOpener } from "./core/overlay-core";
 
@@ -9,12 +8,19 @@ import type { VsCodeOpener } from "./core/overlay-core";
 const CODE_TIMEOUT_MS = 15_000;
 
 /**
+ * A folder on a drive, such as `C:\work`, mapped network drives included. A `\\host\share` path is
+ * left out: `code` would make Windows contact that host, and possibly sign in to it, for whoever
+ * sent the hook event, since a hook event can name any folder.
+ */
+const DRIVE_FOLDER = /^[A-Za-z]:\\/;
+
+/**
  * `code` is a batch file, which only cmd.exe can run, and cmd.exe reads its command line itself.
  * Inside double quotes it takes `&`, `|`, `^` and spaces literally, but still expands `%`, so a
  * folder with `%` (or `"`, which Windows doesn't allow in names) isn't passed to it.
  */
 function codeCommand(cwd: string): string[] {
-  if (!path.win32.isAbsolute(cwd) || /["%\r\n]/.test(cwd)) {
+  if (!DRIVE_FOLDER.test(cwd) || /["%\r\n]/.test(cwd)) {
     throw new Error(`can't pass this folder to code safely: ${JSON.stringify(cwd)}`);
   }
   // VS Code's CLI would read a backslash before the closing quote as an escaped quote.
