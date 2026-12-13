@@ -55,7 +55,7 @@ describe("hook forwarding script", () => {
     });
 
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
-    expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+    expect(core.getSessionCards().map((b) => [b.sessionId, b.state])).toEqual([
       ["95364cf8-80ba-42fc-84ba-670d5c5be3f3", "idle"],
     ]);
   });
@@ -67,7 +67,7 @@ describe("hook forwarding script", () => {
     });
 
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
-    expect(core.getBuddies()).toEqual([]);
+    expect(core.getSessionCards()).toEqual([]);
   });
 
   it("prints nothing and exits 0 when the overlay isn't running", async () => {
@@ -90,7 +90,7 @@ describe("hook forwarding script", () => {
     });
 
     expect(result).toEqual({ code: 0, stdout: "", stderr: "" });
-    expect(core.getBuddies()).toEqual([]);
+    expect(core.getSessionCards()).toEqual([]);
   });
 
   it("prints nothing and exits 0 when stdin isn't a hook payload", async () => {
@@ -135,7 +135,7 @@ describe("hook forwarding script", () => {
         await vi.advanceTimersByTimeAsync(HOLD_MS);
 
         expect(await result).toEqual({ code: 0, stdout: "", stderr: "" });
-        expect(core.getBuddies()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
+        expect(core.getSessionCards()[0]?.holds.map((h) => h.status)).toEqual(["fallen-through"]);
       } finally {
         vi.useRealTimers();
       }

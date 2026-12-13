@@ -1,4 +1,4 @@
-// How a Buddy's label is built from hook payloads.
+// How a Session Card's label is built from hook payloads.
 
 const PROMPT_SNIPPET_LENGTH = 40;
 

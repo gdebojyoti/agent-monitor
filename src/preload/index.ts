@@ -1,14 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { BuddySnapshot, StepDetails } from "../shared/buddy";
+import type { SessionCardSnapshot, StepDetails } from "../shared/session-card";
 import { IPC, type AgentMonitorApi } from "../shared/ipc";
 
 const api: AgentMonitorApi = {
-  getBuddies: () => ipcRenderer.invoke(IPC.getBuddies) as Promise<BuddySnapshot>,
-  onBuddies(listener) {
-    const handler = (_event: IpcRendererEvent, snapshot: BuddySnapshot) => listener(snapshot);
-    ipcRenderer.on(IPC.buddiesChanged, handler);
+  getSessionCards: () => ipcRenderer.invoke(IPC.getSessionCards) as Promise<SessionCardSnapshot>,
+  onSessionCards(listener) {
+    const handler = (_event: IpcRendererEvent, snapshot: SessionCardSnapshot) => listener(snapshot);
+    ipcRenderer.on(IPC.sessionCardsChanged, handler);
     return () => {
-      ipcRenderer.off(IPC.buddiesChanged, handler);
+      ipcRenderer.off(IPC.sessionCardsChanged, handler);
     };
   },
   getStepDetails: (sessionId, stepId) =>

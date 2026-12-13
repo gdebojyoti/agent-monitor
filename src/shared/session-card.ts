@@ -1,9 +1,9 @@
-// The overlay core's "Out" face: the Buddy snapshot the renderer draws from.
+// The overlay core's "Out" face: the Session Card snapshot the renderer draws from.
 // Terms follow GLOSSARY.md.
 
 export type SessionState = "working" | "needs-you" | "idle" | "ended";
 
-export interface BuddyLabel {
+export interface SessionCardLabel {
   /** The folder name of the Session's `cwd`. */
   folder: string;
   /** The start of the Session's first prompt, or null if it hasn't been seen (or never will be). */
@@ -16,7 +16,7 @@ export interface BuddyLabel {
  */
 export type StepKind = "tool" | "subagent-start" | "subagent-stop";
 
-/** A Subagent that took Steps on its parent Session's Buddy. */
+/** A Subagent that took Steps on its parent Session's Card. */
 export interface Subagent {
   /** Claude Code's `agent_id` for it. */
   id: string;
@@ -25,7 +25,7 @@ export interface Subagent {
 }
 
 export interface Step {
-  /** Unique within its Buddy, and increasing in the order the Buddy's Steps were recorded. */
+  /** Unique within its Session Card, and increasing in the order the Session Card's Steps were recorded. */
   id: number;
   /**
    * Starts at 1 and goes up each time the Step is updated in place with new details, as a
@@ -61,7 +61,7 @@ export interface StepDetails {
  */
 export interface PermissionHold {
   kind: "permission";
-  /** Unique across all Buddies. Names the Hold when answering it. */
+  /** Unique across all Session Cards. Names the Hold when answering it. */
   id: number;
   toolName: string;
   /** One line that suits the tool, as for a Step. */
@@ -106,7 +106,7 @@ export interface Question {
  */
 export interface QuestionHold {
   kind: "question";
-  /** Unique across all Buddies, permission prompts included. Names the Hold when answering it. */
+  /** Unique across all Session Cards, permission prompts included. Names the Hold when answering it. */
   id: number;
   /** All the questions of the call, answered together. */
   questions: readonly Question[];
@@ -132,12 +132,12 @@ export const PERMISSION_ANSWERS = ["allow", "always-allow", "deny"] as const;
 
 export type PermissionAnswer = (typeof PERMISSION_ANSWERS)[number];
 
-export interface Buddy {
+export interface SessionCard {
   sessionId: string;
-  label: BuddyLabel;
+  label: SessionCardLabel;
   /** A colour from the fixed palette, stable for the Session's lifetime. */
   colour: string;
-  /** Needs you whenever the Buddy has a permission prompt or question, held or fallen through. */
+  /** Needs you whenever the Session Card has a permission prompt or question, held or fallen through. */
   state: SessionState;
   /** The Session's latest Steps, oldest first, at most 200 of them. */
   steps: readonly Step[];
@@ -146,7 +146,7 @@ export interface Buddy {
 }
 
 /**
- * Buddies that need the user first, then the rest, each group in the order their Sessions were
+ * Session Cards that need the user first, then the rest, each group in the order their Sessions were
  * first seen.
  */
-export type BuddySnapshot = readonly Buddy[];
+export type SessionCardSnapshot = readonly SessionCard[];

@@ -1,9 +1,9 @@
-// The Step recorder: turns hook events into a Buddy's Steps and keeps their input and result,
+// The Step recorder: turns hook events into a Session Card's Steps and keeps their input and result,
 // with long text shortened to its start and end.
-import type { Step, StepDetails, Subagent } from "../../shared/buddy";
+import type { Step, StepDetails, Subagent } from "../../shared/session-card";
 
-/** Each Buddy keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
-export const MAX_STEPS_PER_BUDDY = 200;
+/** Each Session Card keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
+export const MAX_STEPS_PER_SESSION_CARD = 200;
 
 const SUMMARY_LENGTH = 120;
 
@@ -13,7 +13,7 @@ export interface StepLog {
   readonly steps: readonly Step[];
   /**
    * Records the Step an event describes, if it describes one, dropping the oldest Step past
-   * MAX_STEPS_PER_BUDDY. `subagent` is the Subagent the event came from, or null for the Session
+   * MAX_STEPS_PER_SESSION_CARD. `subagent` is the Subagent the event came from, or null for the Session
    * itself. Returns whether a Step was recorded.
    */
   record(payload: Record<string, unknown>, subagent: Subagent | null): boolean;
@@ -59,7 +59,7 @@ export function createStepLog(): StepLog {
       if (step.subagent) Object.freeze(step.subagent);
       details.set(step.id, keptDetails(draft.details));
       const next = [...steps, step];
-      for (const dropped of next.splice(0, next.length - MAX_STEPS_PER_BUDDY)) details.delete(dropped.id);
+      for (const dropped of next.splice(0, next.length - MAX_STEPS_PER_SESSION_CARD)) details.delete(dropped.id);
       steps = Object.freeze(next);
       return true;
     },

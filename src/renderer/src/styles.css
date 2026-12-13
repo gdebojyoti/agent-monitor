@@ -25,7 +25,7 @@ html {
   padding: 2px;
 }
 
-.buddies {
+.session-cards {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -34,22 +34,22 @@ html {
   gap: 6px;
 }
 
-.buddy {
+.session-card {
   border-radius: 10px;
   background: rgb(24 24 27 / 0.88);
   border: 1px solid rgb(255 255 255 / 0.08);
-  border-left: 3px solid var(--buddy-colour);
+  border-left: 3px solid var(--session-card-colour);
   color: #f4f4f5;
   transition: opacity 200ms ease-out;
   overflow: hidden;
 }
 
-.buddy__top {
+.session-card__top {
   display: flex;
 }
 
-/* The top of the card, but for the jump back arrow, is a button that shows or hides the Buddy's Steps. */
-.buddy__header {
+/* The top of the Session Card, but for the jump back arrow, is a button that shows or hides its Steps. */
+.session-card__header {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -65,11 +65,11 @@ html {
   cursor: pointer;
 }
 
-.buddy__header:hover {
+.session-card__header:hover {
   background: rgb(255 255 255 / 0.04);
 }
 
-.buddy__jump {
+.session-card__jump {
   flex: none;
   width: 30px;
   border: 0;
@@ -80,52 +80,52 @@ html {
   cursor: pointer;
 }
 
-.buddy__jump:hover {
+.session-card__jump:hover {
   background: rgb(255 255 255 / 0.08);
   color: #f4f4f5;
 }
 
-.buddy__header:focus-visible,
-.buddy__jump:focus-visible,
+.session-card__header:focus-visible,
+.session-card__jump:focus-visible,
 .step__line:focus-visible {
-  outline: 2px solid var(--buddy-colour);
+  outline: 2px solid var(--session-card-colour);
   outline-offset: -2px;
 }
 
-.buddy__initial {
+.session-card__initial {
   display: grid;
   place-items: center;
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: var(--buddy-colour);
+  background: var(--session-card-colour);
   color: #18181b;
   font-weight: 700;
 }
 
-.buddy__label {
+.session-card__label {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.buddy__folder,
-.buddy__prompt {
+.session-card__folder,
+.session-card__prompt {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.buddy__folder {
+.session-card__folder {
   font-weight: 600;
 }
 
-.buddy__prompt {
+.session-card__prompt {
   color: #a1a1aa;
   font-size: 12px;
 }
 
-.buddy__state {
+.session-card__state {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -133,7 +133,7 @@ html {
   color: #d4d4d8;
 }
 
-.buddy__state::before {
+.session-card__state::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -141,17 +141,17 @@ html {
   background: #71717a;
 }
 
-.buddy--working .buddy__state::before {
+.session-card--working .session-card__state::before {
   background: #4ade80;
   animation: working-pulse 1.2s ease-in-out infinite;
 }
 
-.buddy--needs-you .buddy__state::before {
+.session-card--needs-you .session-card__state::before {
   background: #fbbf24;
 }
 
-/* A Buddy that needs the user pulses, so it's noticed without sound or a notification. */
-.buddy--needs-you {
+/* A Session Card that needs the user pulses, so it's noticed without sound or a notification. */
+.session-card--needs-you {
   animation: needs-you-pulse 1.6s ease-in-out infinite;
 }
 
@@ -392,7 +392,7 @@ html {
   outline: 1px solid rgb(251 191 36 / 0.6);
 }
 
-.buddy--ended {
+.session-card--ended {
   opacity: 0.55;
 }
 
@@ -518,13 +518,13 @@ html {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .buddy--working .buddy__state::before,
-  .buddy--needs-you {
+  .session-card--working .session-card__state::before,
+  .session-card--needs-you {
     animation: none;
   }
 
   /* Still marked out, just without moving. */
-  .buddy--needs-you {
+  .session-card--needs-you {
     box-shadow: 0 0 0 2px rgb(251 191 36 / 0.45);
   }
 }

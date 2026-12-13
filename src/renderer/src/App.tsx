@@ -1,8 +1,8 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   PERMISSION_ANSWERS,
-  type Buddy,
-  type BuddySnapshot,
+  type SessionCard,
+  type SessionCardSnapshot,
   type PermissionAnswer,
   type PermissionHold,
   type QuestionAnswer,
@@ -10,7 +10,7 @@ import {
   type SessionState,
   type Step,
   type StepDetails,
-} from "../../shared/buddy";
+} from "../../shared/session-card";
 
 const STATE_TEXT: Record<SessionState, string> = {
   working: "Working",
@@ -19,26 +19,26 @@ const STATE_TEXT: Record<SessionState, string> = {
   ended: "Ended",
 };
 
-function useBuddies(): BuddySnapshot {
-  const [buddies, setBuddies] = useState<BuddySnapshot>([]);
+function useSessionCards(): SessionCardSnapshot {
+  const [cards, setCards] = useState<SessionCardSnapshot>([]);
   useEffect(() => {
     let received = false;
     let active = true;
-    const unsubscribe = window.agentMonitor.onBuddies((snapshot) => {
+    const unsubscribe = window.agentMonitor.onSessionCards((snapshot) => {
       received = true;
-      setBuddies(snapshot);
+      setCards(snapshot);
     });
     // A pushed snapshot is newer than the one fetched here. And once this effect is cleaned
     // up (StrictMode runs it twice in development), its late reply must not overwrite anything.
-    void window.agentMonitor.getBuddies().then((snapshot) => {
-      if (active && !received) setBuddies(snapshot);
+    void window.agentMonitor.getSessionCards().then((snapshot) => {
+      if (active && !received) setCards(snapshot);
     });
     return () => {
       active = false;
       unsubscribe();
     };
   }, []);
-  return buddies;
+  return cards;
 }
 
 /** Keeps the window as tall as the overlay's content, so it covers as little of the screen as possible. */
@@ -213,16 +213,16 @@ function isScrolledToBottom(list: HTMLElement): boolean {
 }
 
 /**
- * The Buddy's Steps, oldest first, with at most one expanded. The list starts at the newest Step
+ * The Session Card's Steps, oldest first, with at most one expanded. The list starts at the newest Step
  * and follows new ones while it's scrolled to the bottom and no Step is expanded, so a new Step
  * never moves a Step being read.
  */
-function StepList({ buddy }: { buddy: Buddy }) {
+function StepList({ card }: { card: SessionCard }) {
   const ref = useRef<HTMLOListElement>(null);
   const atBottom = useRef(true);
   const [openId, setOpenId] = useState<number | null>(null);
-  const anyOpen = openId !== null && buddy.steps.some((step) => step.id === openId);
-  const newestId = buddy.steps.at(-1)?.id;
+  const anyOpen = openId !== null && card.steps.some((step) => step.id === openId);
+  const newestId = card.steps.at(-1)?.id;
   useLayoutEffect(() => {
     const list = ref.current;
     if (!list) return;
@@ -259,12 +259,12 @@ function StepList({ buddy }: { buddy: Buddy }) {
     anchor.current = null;
   };
 
-  if (buddy.steps.length === 0) return <p className="steps steps--empty">No Steps yet.</p>;
+  if (card.steps.length === 0) return <p className="steps steps--empty">No Steps yet.</p>;
   return (
     <ol
       className="steps"
       ref={ref}
-      aria-label={`Steps of ${buddy.label.folder || "this Session"}`}
+      aria-label={`Steps of ${card.label.folder || "this Session"}`}
       onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
       // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
       // list doesn't undo it. The window has keyboard focus only while "Other" is typed into, so the wheel and scrollbar are the
@@ -272,10 +272,10 @@ function StepList({ buddy }: { buddy: Buddy }) {
       onWheel={() => (anchor.current = null)}
       onPointerDown={() => (anchor.current = null)}
     >
-      {buddy.steps.map((step) => (
+      {card.steps.map((step) => (
         <StepRow
           key={step.id}
-          sessionId={buddy.sessionId}
+          sessionId={card.sessionId}
           step={step}
           open={step.id === openId}
           onToggle={(line) => toggle(step.id, line)}
@@ -293,7 +293,7 @@ const ANSWER_TEXT: Record<PermissionAnswer, string> = {
 };
 
 /**
- * A permission prompt on its Buddy. While it's held, the user can answer it here. Once it has
+ * A permission prompt on its Session Card. While it's held, the user can answer it here. Once it has
  * fallen through, only VS Code can, and it stays until the Session moves on.
  */
 function PermissionPrompt({ hold }: { hold: PermissionHold }) {
@@ -415,7 +415,7 @@ const NO_ANSWER: QuestionAnswer = { options: [], other: "" };
 const hasChoice = (answer: QuestionAnswer) => answer.options.length > 0 || answer.other.trim() !== "";
 
 /**
- * A question on its Buddy. While it's held, the user can answer it here: one click for a lone
+ * A question on its Session Card. While it's held, the user can answer it here: one click for a lone
  * single-select question, otherwise choices for every question and then Submit. Once it has fallen
  * through, only VS Code can answer it, and it stays until the Session moves on.
  */
@@ -581,29 +581,29 @@ function OtherField({ question, text, onType }: { question: string; text: string
   );
 }
 
-function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onToggle: () => void }) {
-  const { label, colour, state, holds } = buddy;
+function SessionCardView({ card, open, onToggle }: { card: SessionCard; open: boolean; onToggle: () => void }) {
+  const { label, colour, state, holds } = card;
   // Nothing to show if it fails: the core logs why, and VS Code is where the user is headed anyway.
   const jumpBack = () =>
-    window.agentMonitor.jumpBack(buddy.sessionId).catch((error: unknown) => {
+    window.agentMonitor.jumpBack(card.sessionId).catch((error: unknown) => {
       console.error("Agent Monitor: couldn't jump back to a Session", error);
     });
   return (
-    <li className={`buddy buddy--${state}`} style={{ "--buddy-colour": colour } as React.CSSProperties}>
-      <div className="buddy__top">
-        <button type="button" className="buddy__header" aria-expanded={open} onClick={onToggle}>
-          <span className="buddy__initial" aria-hidden="true">
+    <li className={`session-card session-card--${state}`} style={{ "--session-card-colour": colour } as React.CSSProperties}>
+      <div className="session-card__top">
+        <button type="button" className="session-card__header" aria-expanded={open} onClick={onToggle}>
+          <span className="session-card__initial" aria-hidden="true">
             {label.folder.slice(0, 1).toUpperCase() || "?"}
           </span>
-          <span className="buddy__label">
-            <span className="buddy__folder">{label.folder || "Unknown folder"}</span>
-            {label.prompt && <span className="buddy__prompt">{label.prompt}</span>}
+          <span className="session-card__label">
+            <span className="session-card__folder">{label.folder || "Unknown folder"}</span>
+            {label.prompt && <span className="session-card__prompt">{label.prompt}</span>}
           </span>
-          <span className="buddy__state">{STATE_TEXT[state]}</span>
+          <span className="session-card__state">{STATE_TEXT[state]}</span>
         </button>
         <button
           type="button"
-          className="buddy__jump"
+          className="session-card__jump"
           aria-label={`Jump back to ${label.folder || "this Session"} in VS Code`}
           title="Jump back to this Session in VS Code"
           onClick={jumpBack}
@@ -618,13 +618,13 @@ function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onT
           <PermissionPrompt key={hold.id} hold={hold} />
         ),
       )}
-      {open && <StepList buddy={buddy} />}
+      {open && <StepList card={card} />}
     </li>
   );
 }
 
 export function App() {
-  const buddies = useBuddies();
+  const cards = useSessionCards();
   const ref = useReportContentHeight();
   const [openSessions, setOpenSessions] = useState<ReadonlySet<string>>(new Set());
   const toggle = (sessionId: string) =>
@@ -636,14 +636,14 @@ export function App() {
 
   return (
     <div className="overlay" ref={ref}>
-      {buddies.length > 0 && (
-        <ul className="buddies" aria-label="Claude Code Sessions">
-          {buddies.map((buddy) => (
-            <BuddyCard
-              key={buddy.sessionId}
-              buddy={buddy}
-              open={openSessions.has(buddy.sessionId)}
-              onToggle={() => toggle(buddy.sessionId)}
+      {cards.length > 0 && (
+        <ul className="session-cards" aria-label="Claude Code Sessions">
+          {cards.map((card) => (
+            <SessionCardView
+              key={card.sessionId}
+              card={card}
+              open={openSessions.has(card.sessionId)}
+              onToggle={() => toggle(card.sessionId)}
             />
           ))}
         </ul>
