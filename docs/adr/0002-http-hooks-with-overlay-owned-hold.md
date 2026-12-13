@@ -15,7 +15,7 @@ The first experiment (#2) tested the original proposal, `http` for every event. 
 - reporting-only `http` hooks show nothing;
 - a `node` command hook that exits 0 with no output shows nothing.
 
-With PreToolUse registered for every tool, the note would appear under every tool call whenever the overlay isn't running. A command hook avoids the note but starts a process each time, measured at about 50 ms. Registering it only for the Hold events keeps that cost off ordinary tool calls. The price is that a Step appears when its tool finishes, not when it starts. The Buddy still shows Working from UserPromptSubmit.
+With PreToolUse registered for every tool, the note would appear under every tool call whenever the overlay isn't running. A command hook avoids the note but starts a process each time, measured at about 50 ms. Registering it only for the Hold events keeps that cost off ordinary tool calls. The price is that a Step appears when its tool finishes, not when it starts. The Session Card still shows Working from UserPromptSubmit.
 
 SessionStart was first listed with the `http` events. During #3 it never reached the overlay: the hooks docs say SessionStart supports only `command` and `mcp_tool` hooks, and Claude Code skips an `http` one without an error. It moved to the command hook. It fires once per Session, so the extra 50 ms is paid once. The hooks docs say Claude Code sends the first prompt only after synchronous SessionStart hooks finish, so SessionStart should reach the overlay before that prompt's UserPromptSubmit.
 

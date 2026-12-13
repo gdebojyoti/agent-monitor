@@ -1,21 +1,21 @@
 // The overlay core: everything except drawing. It has no Electron imports, so
 // tests run it in plain Node through its public faces:
 // - In: the authenticated loopback HTTP endpoint that Claude Code's hooks post to.
-// - Out: a subscribable Buddy snapshot.
+// - Out: a subscribable Session Card snapshot.
 // Nothing about Sessions is written to disk.
 import { timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type {
-  Buddy,
-  BuddySnapshot,
+  SessionCard,
+  SessionCardSnapshot,
   Hold,
   PermissionAnswer,
   QuestionAnswer,
   SessionState,
   StepDetails,
   Subagent,
-} from "../../shared/buddy";
+} from "../../shared/session-card";
 import { folderName, promptSnippet } from "./label";
 import { describePermissionUpdates } from "./permission-updates";
 import { answersFor, askedQuestions, parseQuestions, QUESTION_TOOL } from "./questions";
@@ -31,8 +31,8 @@ export const SECRET_HEADER = "x-agent-monitor-secret";
  */
 export const HOLD_MS = 50_000;
 
-/** Buddy colours, handed out in turn as Sessions are first seen. */
-export const BUDDY_PALETTE: readonly string[] = [
+/** Session Card colours, handed out in turn as Sessions are first seen. */
+export const SESSION_CARD_PALETTE: readonly string[] = [
   "#f97316", // orange
   "#3b82f6", // blue
   "#22c55e", // green
@@ -44,7 +44,7 @@ export const BUDDY_PALETTE: readonly string[] = [
 ];
 
 /**
- * The Session state each event moves a Buddy to (spec #1, "Session state model").
+ * The Session state each event moves a Session Card to (spec #1, "Session state model").
  * A Map, so an event name such as "constructor" finds nothing rather than an Object property.
  */
 const STATE_AFTER: ReadonlyMap<string, SessionState> = new Map([
@@ -57,7 +57,7 @@ const STATE_AFTER: ReadonlyMap<string, SessionState> = new Map([
 ]);
 
 /**
- * A Buddy first seen on an event that sets no state (a Subagent or Notification
+ * A Session Card first seen on an event that sets no state (a Subagent or Notification
  * event, say) belongs to a Session that is partway through a turn.
  */
 const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
@@ -85,10 +85,10 @@ interface HoldRecord {
 }
 
 interface SessionRecord {
-  buddy: Buddy;
+  card: SessionCard;
   /** The first `cwd` the Session's events gave, whose VS Code window jump back brings forward. Empty until then. */
   cwd: string;
-  /** The state the Session's events set. The Buddy shows Needs you instead while it has Holds. */
+  /** The state the Session's events set. The Session Card shows Needs you instead while it has Holds. */
   eventState: SessionState;
   /** Permission prompts and questions waiting on the user, oldest first. */
   holds: HoldRecord[];
@@ -108,7 +108,7 @@ export interface DebugEntry {
   /** SessionEnd's `reason`. */
   reason?: string;
   agentId?: string;
-  /** The Buddy's state after the event, or "ignored" if it changed nothing. */
+  /** The Session Card's state after the event, or "ignored" if it changed nothing. */
   outcome: SessionState | "ignored";
 }
 
@@ -132,21 +132,21 @@ export interface OverlayCore {
   /** Starts listening on 127.0.0.1. Pass 0 for a random port. Resolves to the port in use. */
   listen(port: number): Promise<number>;
   close(): Promise<void>;
-  getBuddies(): BuddySnapshot;
+  getSessionCards(): SessionCardSnapshot;
   /**
    * A Step's input and result, which the snapshot leaves out so it stays small.
-   * Null if the Session or the Step isn't known, or the Step was dropped to keep the Buddy's last 200.
+   * Null if the Session or the Step isn't known, or the Step was dropped to keep the Session Card's last 200.
    */
   getStepDetails(sessionId: string, stepId: number): StepDetails | null;
   /**
-   * Answers a held permission prompt. The Buddy goes back to Working, or to Idle after Deny, which
+   * Answers a held permission prompt. The Session Card goes back to Working, or to Idle after Deny, which
    * ends Claude's turn as No does in VS Code (unless other prompts still wait). Returns false, changing
    * nothing, if the Hold isn't held any more (answered, fallen through or cleared), or for Always
    * allow on a Hold that can't offer it.
    */
   answerPermission(holdId: number, answer: PermissionAnswer): boolean;
   /**
-   * Answers a held question, with one answer for each of its questions, in order. The Buddy goes
+   * Answers a held question, with one answer for each of its questions, in order. The Session Card goes
    * back to Working (unless other prompts still wait). Returns false, changing nothing, if the Hold
    * isn't a question still held, or the answers don't fit its questions.
    */
@@ -157,7 +157,7 @@ export interface OverlayCore {
    */
   jumpBack(sessionId: string): Promise<void>;
   /** Calls the listener with the new snapshot after every change. Returns an unsubscribe function. */
-  subscribe(listener: (snapshot: BuddySnapshot) => void): () => void;
+  subscribe(listener: (snapshot: SessionCardSnapshot) => void): () => void;
 }
 
 /** Tool results can be large (a PostToolUse for a big Read), but not this large. */
@@ -180,10 +180,10 @@ function parsePayload(raw: string): HookPayload | null {
   return payload as HookPayload;
 }
 
-function freezeBuddy(buddy: Buddy): Buddy {
-  Object.freeze(buddy.label);
-  Object.freeze(buddy.holds);
-  return Object.freeze(buddy);
+function freezeSessionCard(card: SessionCard): SessionCard {
+  Object.freeze(card.label);
+  Object.freeze(card.holds);
+  return Object.freeze(card);
 }
 
 /** Past this depth, two tool inputs are taken to differ, so comparing them stays bounded. */
@@ -238,20 +238,20 @@ function sessionLink(sessionId: string): string {
 
 export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions): OverlayCore {
   const sessions = new Map<string, SessionRecord>();
-  const listeners = new Set<(snapshot: BuddySnapshot) => void>();
+  const listeners = new Set<(snapshot: SessionCardSnapshot) => void>();
   let sessionsSeen = 0;
-  let snapshot: BuddySnapshot = Object.freeze([]);
+  let snapshot: SessionCardSnapshot = Object.freeze([]);
 
   let holdsMade = 0;
 
   /**
-   * Applies an event to its Session's Buddy. Returns the Buddy's state after it, or "ignored", and
+   * Applies an event to its Session's Card. Returns the Session Card's state after it, or "ignored", and
    * the Hold the event started, if it Holds. That Hold's request is answered when the Hold ends;
    * any other gets an immediate empty 200.
    */
   function handleEvent(payload: HookPayload): { outcome: DebugEntry["outcome"]; hold: HoldRecord | null } {
     const { session_id: sessionId, hook_event_name: event } = payload;
-    // Events from a Subagent carry its `agent_id`, and belong to its parent Session's Buddy.
+    // Events from a Subagent carry its `agent_id`, and belong to its parent Session's Card.
     const subagentId = typeof payload.agent_id === "string" && payload.agent_id !== "" ? payload.agent_id : null;
     let session = sessions.get(sessionId);
     const runningSubagent = subagentId ? session?.runningSubagents.get(subagentId) : undefined;
@@ -259,16 +259,16 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     const ignored = { outcome: "ignored", hold: null } as const;
     // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't a Subagent.
     if (event === "SubagentStop" && !runningSubagent) return ignored;
-    // A Session first seen as it ends will never do anything, so its Buddy would only be clutter.
+    // A Session first seen as it ends will never do anything, so its Session Card would only be clutter.
     // The VS Code extension sends this for a Session that was opened but never prompted.
     if (event === "SessionEnd" && !session) return ignored;
 
     if (!session) {
       session = {
-        buddy: {
+        card: {
           sessionId,
           label: { folder: folderName(payload.cwd), prompt: null },
-          colour: BUDDY_PALETTE[sessionsSeen++ % BUDDY_PALETTE.length]!,
+          colour: SESSION_CARD_PALETTE[sessionsSeen++ % SESSION_CARD_PALETTE.length]!,
           state: STATE_WHEN_FIRST_SEEN_MIDWAY,
           steps: [],
           holds: [],
@@ -291,16 +291,16 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     if (event === "SubagentStart" && subagent) session.runningSubagents.set(subagent.id, subagent);
     if (event === "SubagentStop" && subagent) session.runningSubagents.delete(subagent.id);
 
-    let buddy = session.buddy;
+    let card = session.card;
     if (event === "UserPromptSubmit" && session.awaitingFirstPrompt) {
       const prompt = promptSnippet(payload.prompt);
       if (prompt) {
         session.awaitingFirstPrompt = false;
-        buddy = { ...buddy, label: { ...buddy.label, prompt } };
+        card = { ...card, label: { ...card.label, prompt } };
       }
     }
-    if (session.steps.record(payload, subagent)) buddy = { ...buddy, steps: session.steps.steps };
-    session.buddy = buddy;
+    if (session.steps.record(payload, subagent)) card = { ...card, steps: session.steps.steps };
+    session.card = card;
     const state = STATE_AFTER.get(event);
     if (state) session.eventState = state;
 
@@ -338,9 +338,9 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
       holdsById.set(hold.hold.id, hold);
     }
 
-    refreshBuddy(session);
+    refreshSessionCard(session);
     publish();
-    return { outcome: session.buddy.state, hold };
+    return { outcome: session.card.state, hold };
   }
 
   /** Holds that haven't ended yet, held or fallen through, by id. */
@@ -395,14 +395,14 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
   }
 
   /**
-   * Stops Holding without a decision, so VS Code's own prompt is the only one left. The Buddy
+   * Stops Holding without a decision, so VS Code's own prompt is the only one left. The Session Card
    * keeps the prompt, without buttons, until the Session moves on.
    */
   function fallThrough(record: HoldRecord) {
     if (!record.respond) return;
     answerRequest(record, NO_DECISION);
     record.hold = Object.freeze({ ...record.hold, status: "fallen-through" });
-    refreshBuddy(record.session);
+    refreshSessionCard(record.session);
     publish();
   }
 
@@ -415,7 +415,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     respond?.(body);
   }
 
-  /** Removes a Hold from its Buddy, answering its request with `body` if it's still open. */
+  /** Removes a Hold from its Session Card, answering its request with `body` if it's still open. */
   function endHold(record: HoldRecord, body: string) {
     holdsById.delete(record.hold.id);
     const { session } = record;
@@ -428,9 +428,9 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     if (!record || !record.respond || record.hold.kind !== "permission") return false;
     if (answer === "always-allow" && record.suggestions.length === 0) return false;
     endHold(record, permissionDecision(answer, record.suggestions));
-    // Deny ends Claude's turn without a Stop, so nothing else would take the Buddy out of Working.
+    // Deny ends Claude's turn without a Stop, so nothing else would take the Session Card out of Working.
     record.session.eventState = answer === "deny" ? "idle" : "working";
-    refreshBuddy(record.session);
+    refreshSessionCard(record.session);
     publish();
     return true;
   }
@@ -445,7 +445,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     const decision = { behavior: "allow", updatedInput };
     endHold(record, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
     record.session.eventState = "working";
-    refreshBuddy(record.session);
+    refreshSessionCard(record.session);
     publish();
     return true;
   }
@@ -484,25 +484,25 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     }
   }
 
-  /** Brings the Buddy's state and Holds up to date with the Session's. */
-  function refreshBuddy(session: SessionRecord) {
-    session.buddy = freezeBuddy({
-      ...session.buddy,
+  /** Brings the Session Card's state and Holds up to date with the Session's. */
+  function refreshSessionCard(session: SessionRecord) {
+    session.card = freezeSessionCard({
+      ...session.card,
       state: session.holds.length > 0 ? "needs-you" : session.eventState,
       holds: session.holds.map((h) => h.hold),
     });
   }
 
   function publish() {
-    const buddies = [...sessions.values()].map((s) => s.buddy);
-    // Buddies that need the user go first. The sort is stable, so each group keeps its order.
-    buddies.sort((a, b) => Number(b.state === "needs-you") - Number(a.state === "needs-you"));
-    snapshot = Object.freeze(buddies);
+    const cards = [...sessions.values()].map((s) => s.card);
+    // Session Cards that need the user go first. The sort is stable, so each group keeps its order.
+    cards.sort((a, b) => Number(b.state === "needs-you") - Number(a.state === "needs-you"));
+    snapshot = Object.freeze(cards);
     for (const listener of listeners) {
       try {
         listener(snapshot);
       } catch (error) {
-        console.error("Agent Monitor: a Buddy snapshot subscriber threw", error);
+        console.error("Agent Monitor: a Session Card snapshot subscriber threw", error);
       }
     }
   }
@@ -574,7 +574,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
         server.closeAllConnections();
       });
     },
-    getBuddies() {
+    getSessionCards() {
       return snapshot;
     },
     getStepDetails(sessionId, stepId) {

@@ -2,9 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BuddySnapshot, PermissionHold, QuestionHold } from "../../shared/buddy";
+import type { SessionCardSnapshot, PermissionHold, QuestionHold } from "../../shared/session-card";
 import {
-  BUDDY_PALETTE,
+  SESSION_CARD_PALETTE,
   createOverlayCore,
   HOLD_MS,
   SECRET_HEADER,
@@ -75,7 +75,7 @@ async function post(
 
 /** The next snapshot the core publishes. */
 function nextSnapshot() {
-  return new Promise<BuddySnapshot>((resolve) => {
+  return new Promise<SessionCardSnapshot>((resolve) => {
     const unsubscribe = core.subscribe((snapshot) => {
       unsubscribe();
       resolve(snapshot);
@@ -104,11 +104,11 @@ async function stillWaiting(response: Promise<unknown>) {
 }
 
 describe("overlay core", () => {
-  it("creates an Idle Buddy labelled with the folder name on SessionStart", async () => {
+  it("creates an Idle Session Card labelled with the folder name on SessionStart", async () => {
     const res = await post(fixture("SessionStart-startup"));
 
     expect(res).toEqual({ status: 200, body: "" });
-    expect(core.getBuddies()).toEqual([
+    expect(core.getSessionCards()).toEqual([
       {
         sessionId: "95364cf8-80ba-42fc-84ba-670d5c5be3f3",
         label: { folder: "agent-monitor", prompt: null },
@@ -117,13 +117,13 @@ describe("overlay core", () => {
         steps: [],
         holds: [],
       },
-    ] satisfies BuddySnapshot);
+    ] satisfies SessionCardSnapshot);
   });
 
-  it("moves a Buddy through Idle → Working → Idle → Ended as its Session is used", async () => {
+  it("moves a Session Card through Idle → Working → Idle → Ended as its Session is used", async () => {
     const session = { session_id: "session-a" };
     const states: string[] = [];
-    const record = () => states.push(core.getBuddies().map((b) => b.state).join());
+    const record = () => states.push(core.getSessionCards().map((b) => b.state).join());
 
     await post(fixture("SessionStart-startup", session));
     record();
@@ -144,33 +144,33 @@ describe("overlay core", () => {
 
   // A SubagentStop for an unknown Session can't have had its SubagentStart seen, and a
   // SessionEnd for an unknown Session has nothing left to show, so both are ignored (below).
-  const fixturesThatCreateABuddy = allFixtures.filter(
+  const fixturesThatCreateASessionCard = allFixtures.filter(
     (name) => !name.startsWith("SubagentStop") && !name.startsWith("SessionEnd"),
   );
 
   it.each(["SessionEnd-other", "SessionEnd-clear"])(
-    "creates no Buddy for a Session first seen on its %s",
+    "creates no Session Card for a Session first seen on its %s",
     async (name) => {
       // The VS Code extension ends a Session that was opened but never prompted,
       // and the overlay sees nothing from it before that.
       const res = await post(fixture(name, { session_id: "never-used" }));
 
       expect(res).toEqual({ status: 200, body: "" });
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     },
   );
 
-  it.each(fixturesThatCreateABuddy)("creates a Buddy for an unknown Session on %s", async (name) => {
+  it.each(fixturesThatCreateASessionCard)("creates a Session Card for an unknown Session on %s", async (name) => {
     await hold(fixture(name, { session_id: "unknown-session" }));
 
-    expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["unknown-session"]);
+    expect(core.getSessionCards().map((b) => b.sessionId)).toEqual(["unknown-session"]);
   });
 
-  it("shows a Buddy first seen on a tool call as Working", async () => {
+  it("shows a Session Card first seen on a tool call as Working", async () => {
     await post(fixture("PostToolUse-Read", { session_id: "one" }));
     await post(fixture("PostToolUseFailure-Bash", { session_id: "two" }));
 
-    expect(core.getBuddies().map((b) => b.state)).toEqual(["working", "working"]);
+    expect(core.getSessionCards().map((b) => b.state)).toEqual(["working", "working"]);
   });
 
   describe("Subagents", () => {
@@ -183,27 +183,27 @@ describe("overlay core", () => {
       const res = await post(fixture("SubagentStop", session));
 
       expect(res).toEqual({ status: 200, body: "" });
-      expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+      expect(core.getSessionCards().map((b) => b.state)).toEqual(["idle"]);
     });
 
-    it("creates no Buddy for a SubagentStop whose SubagentStart wasn't seen", async () => {
+    it("creates no Session Card for a SubagentStop whose SubagentStart wasn't seen", async () => {
       await post(fixture("SubagentStop", session));
       await post(fixture("SubagentStop-general-purpose", session));
 
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     });
 
-    it("keeps a Subagent's events on its parent Session's Buddy", async () => {
+    it("keeps a Subagent's events on its parent Session's Card", async () => {
       await post(fixture("SessionStart-startup", session));
       await post(fixture("UserPromptSubmit", session));
       await post(fixture("SubagentStart-general-purpose", session));
       await post(fixture("PostToolUse-PowerShell-subagent", session));
       await post(fixture("SubagentStop-general-purpose", session));
 
-      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
+      expect(core.getSessionCards().map((b) => [b.sessionId, b.state])).toEqual([["parent", "working"]]);
     });
 
-    it("records a background Subagent's start, tool calls and stop as Steps on its parent's Buddy", async () => {
+    it("records a background Subagent's start, tool calls and stop as Steps on its parent's Session Card", async () => {
       // A background Agent call finishes as soon as its Subagent has started.
       await post(fixture("SessionStart-startup", session));
       await post(fixture("UserPromptSubmit", session));
@@ -213,9 +213,9 @@ describe("overlay core", () => {
       await post(fixture("SubagentStop-general-purpose", session));
 
       const subagent = { id: "afe02f9258efa7165", type: "general-purpose" };
-      const [buddy, ...others] = core.getBuddies();
+      const [card, ...others] = core.getSessionCards();
       expect(others).toEqual([]);
-      expect(buddy!.steps.map(({ id: _, ...step }) => step)).toEqual([
+      expect(card!.steps.map(({ id: _, ...step }) => step)).toEqual([
         // The Agent call that launched the Subagent is shown on its start Step, not as a Step of its own.
         { kind: "subagent-start", revision: 2, name: "general-purpose", summary: "Check npm version", outcome: "succeeded", subagent },
         { kind: "tool", revision: 1, name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent },
@@ -228,7 +228,7 @@ describe("overlay core", () => {
           subagent,
         },
       ]);
-      const [start, , stop] = buddy!.steps;
+      const [start, , stop] = card!.steps;
       const agentCall = fixture("PostToolUse-Agent");
       expect(core.getStepDetails("parent", start!.id)).toEqual({
         input: agentCall.tool_input,
@@ -249,12 +249,12 @@ describe("overlay core", () => {
       await post(fixture("SubagentStop-general-purpose", ofSubagent));
       await post(fixture("PostToolUse-Agent-foreground", session));
 
-      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+      expect(core.getSessionCards()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
         ["subagent-start", "general-purpose", "Run npm --version"],
         ["tool", "PowerShell", "npm --version"],
         ["subagent-stop", "general-purpose", "`npm --version` printed **11.12.1**."],
       ]);
-      const start = core.getBuddies()[0]!.steps[0]!;
+      const start = core.getSessionCards()[0]!.steps[0]!;
       expect(core.getStepDetails("parent", start.id)?.result).toMatchObject({
         status: "completed",
         agentId: "aa03f64560a9a650a",
@@ -266,7 +266,7 @@ describe("overlay core", () => {
       // the Step object whether an expanded Step's details need fetching again.
       await post(fixture("SubagentStart-general-purpose", session));
       await post(fixture("PostToolUse-Read", session));
-      const revisions = () => core.getBuddies()[0]!.steps.map((s) => s.revision);
+      const revisions = () => core.getSessionCards()[0]!.steps.map((s) => s.revision);
       const before = revisions();
 
       await post(fixture("PostToolUse-Agent", session));
@@ -281,7 +281,7 @@ describe("overlay core", () => {
       // For example, when the overlay was started while the Subagent was running.
       await post(fixture("PostToolUse-Agent-foreground", session));
 
-      expect(core.getBuddies()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
+      expect(core.getSessionCards()[0]?.steps.map((s) => [s.kind, s.name, s.summary])).toEqual([
         ["tool", "Agent", "Run npm --version"],
       ]);
     });
@@ -292,7 +292,7 @@ describe("overlay core", () => {
       await post(fixture("Stop", session));
       await post(fixture("SubagentStop", session));
 
-      expect(core.getBuddies()[0]?.steps).toEqual([]);
+      expect(core.getSessionCards()[0]?.steps).toEqual([]);
     });
 
     it("records a Subagent's second SubagentStop only once", async () => {
@@ -300,19 +300,19 @@ describe("overlay core", () => {
       await post(fixture("SubagentStop-general-purpose", session));
       await post(fixture("SubagentStop-general-purpose", session));
 
-      expect(core.getBuddies()[0]?.steps.map((s) => s.kind)).toEqual(["subagent-start", "subagent-stop"]);
+      expect(core.getSessionCards()[0]?.steps.map((s) => s.kind)).toEqual(["subagent-start", "subagent-stop"]);
     });
   });
 
   describe("Steps", () => {
     const session = { session_id: "stepping" };
-    const steps = () => core.getBuddies()[0]?.steps;
+    const steps = () => core.getSessionCards()[0]?.steps;
 
-    it("records a succeeded Step for PostToolUse and shows the Buddy as Working", async () => {
+    it("records a succeeded Step for PostToolUse and shows the Session Card as Working", async () => {
       await post(fixture("SessionStart-startup", session));
       await post(fixture("PostToolUse-PowerShell", session));
 
-      expect(core.getBuddies()[0]?.state).toBe("working");
+      expect(core.getSessionCards()[0]?.state).toBe("working");
       expect(steps()).toEqual([
         { id: expect.any(Number), revision: 1, kind: "tool", name: "PowerShell", summary: "npm --version", outcome: "succeeded", subagent: null },
       ]);
@@ -375,19 +375,19 @@ describe("overlay core", () => {
       expect(Array.from(long!).length).toBeLessThanOrEqual(120);
     });
 
-    it("keeps each Buddy's last 200 Steps, dropping the oldest first", async () => {
+    it("keeps each Session Card's last 200 Steps, dropping the oldest first", async () => {
       const run = (i: number, session_id = "stepping") =>
         post(fixture("PostToolUse-PowerShell", { session_id, tool_input: { command: `echo ${i}` } }));
       for (let i = 1; i <= 203; i++) await run(i);
       await run(1, "other-session");
 
-      const [buddy, other] = core.getBuddies();
-      expect(buddy!.steps).toHaveLength(200);
-      expect(buddy!.steps[0]?.summary).toBe("echo 4");
-      expect(buddy!.steps.at(-1)?.summary).toBe("echo 203");
+      const [card, other] = core.getSessionCards();
+      expect(card!.steps).toHaveLength(200);
+      expect(card!.steps[0]?.summary).toBe("echo 4");
+      expect(card!.steps.at(-1)?.summary).toBe("echo 203");
       expect(other!.steps.map((s) => s.summary)).toEqual(["echo 1"]);
 
-      const firstKeptId = buddy!.steps[0]!.id;
+      const firstKeptId = card!.steps[0]!.id;
       expect(core.getStepDetails("stepping", firstKeptId)?.input).toEqual({ command: "echo 4" });
       // The dropped Steps' details go too, so memory stays bounded.
       for (let id = firstKeptId - 3; id < firstKeptId; id++) {
@@ -496,7 +496,7 @@ describe("overlay core", () => {
       await post(fixture("SessionStart-startup", session));
       await post(fixture("PostToolUseFailure-Bash", session));
 
-      expect(core.getBuddies()[0]?.state).toBe("working");
+      expect(core.getSessionCards()[0]?.state).toBe("working");
       const [step] = steps()!;
       expect(step).toMatchObject({ kind: "tool", name: "Bash", summary: "exit 3", outcome: "failed" });
       expect(core.getStepDetails("stepping", step!.id)).toEqual({
@@ -506,12 +506,12 @@ describe("overlay core", () => {
     });
   });
 
-  it("keeps one Buddy per Session, in the order Sessions were first seen", async () => {
+  it("keeps one Session Card per Session, in the order Sessions were first seen", async () => {
     await post(fixture("SessionStart-startup", { session_id: "first" }));
     await post(fixture("SessionStart-startup", { session_id: "second" }));
     await post(fixture("UserPromptSubmit", { session_id: "first" }));
 
-    expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+    expect(core.getSessionCards().map((b) => [b.sessionId, b.state])).toEqual([
       ["first", "working"],
       ["second", "idle"],
     ]);
@@ -520,7 +520,7 @@ describe("overlay core", () => {
   describe("label", () => {
     const session = { session_id: "labelled" };
     const prompt = (text: string) => post(fixture("UserPromptSubmit", { ...session, prompt: text }));
-    const label = () => core.getBuddies()[0]?.label;
+    const label = () => core.getSessionCards()[0]?.label;
 
     it("adds the start of the first prompt, without IDE context, to the folder name", async () => {
       await post(fixture("SessionStart-startup", session));
@@ -562,7 +562,7 @@ describe("overlay core", () => {
     });
 
     it.each(["resume", "compact"])(
-      "shows the folder name only for a Buddy first seen on a %s SessionStart",
+      "shows the folder name only for a Session Card first seen on a %s SessionStart",
       async (source) => {
         await post(fixture("SessionStart-resume", { ...session, source }));
         await prompt("a prompt after earlier ones");
@@ -571,7 +571,7 @@ describe("overlay core", () => {
       },
     );
 
-    it("shows the folder name only for a Buddy first seen partway through its Session", async () => {
+    it("shows the folder name only for a Session Card first seen partway through its Session", async () => {
       await prompt("not known to be the first prompt");
       await prompt("a later prompt");
 
@@ -586,42 +586,42 @@ describe("overlay core", () => {
   });
 
   describe("colour", () => {
-    it("gives each Buddy a palette colour that stays the same for its Session's lifetime", async () => {
+    it("gives each Session Card a palette colour that stays the same for its Session's lifetime", async () => {
       const session = { session_id: "colourful" };
       const colours: string[] = [];
       for (const name of ["SessionStart-startup", "UserPromptSubmit", "Stop", "SessionEnd-other"]) {
         await post(fixture(name, session));
-        colours.push(core.getBuddies()[0]!.colour);
+        colours.push(core.getSessionCards()[0]!.colour);
       }
 
-      expect(BUDDY_PALETTE).toContain(colours[0]);
+      expect(SESSION_CARD_PALETTE).toContain(colours[0]);
       expect(new Set(colours).size).toBe(1);
     });
 
     it("gives concurrent Sessions different colours while the palette lasts", async () => {
-      for (let i = 0; i < BUDDY_PALETTE.length; i++) {
+      for (let i = 0; i < SESSION_CARD_PALETTE.length; i++) {
         await post(fixture("SessionStart-startup", { session_id: `session-${i}` }));
       }
 
-      const colours = core.getBuddies().map((b) => b.colour);
-      expect(new Set(colours)).toEqual(new Set(BUDDY_PALETTE));
+      const colours = core.getSessionCards().map((b) => b.colour);
+      expect(new Set(colours)).toEqual(new Set(SESSION_CARD_PALETTE));
     });
   });
 
   describe("subscribing", () => {
     it("sends the new snapshot to subscribers after each event", async () => {
-      const snapshots: BuddySnapshot[] = [];
+      const snapshots: SessionCardSnapshot[] = [];
       core.subscribe((snapshot) => snapshots.push(snapshot));
 
       await post(fixture("SessionStart-startup", { session_id: "s" }));
       await post(fixture("UserPromptSubmit", { session_id: "s" }));
 
       expect(snapshots.map((s) => s.map((b) => b.state))).toEqual([["idle"], ["working"]]);
-      expect(snapshots.at(-1)).toEqual(core.getBuddies());
+      expect(snapshots.at(-1)).toEqual(core.getSessionCards());
     });
 
     it("sends nothing for a rejected request", async () => {
-      const snapshots: BuddySnapshot[] = [];
+      const snapshots: SessionCardSnapshot[] = [];
       core.subscribe((snapshot) => snapshots.push(snapshot));
 
       await post(fixture("SessionStart-startup"), { secret: "wrong" });
@@ -630,7 +630,7 @@ describe("overlay core", () => {
     });
 
     it("stops sending once unsubscribed", async () => {
-      const snapshots: BuddySnapshot[] = [];
+      const snapshots: SessionCardSnapshot[] = [];
       const unsubscribe = core.subscribe((snapshot) => snapshots.push(snapshot));
 
       await post(fixture("SessionStart-startup", { session_id: "s" }));
@@ -641,7 +641,7 @@ describe("overlay core", () => {
     });
 
     it("never lets a subscriber change a snapshot already sent", async () => {
-      let sent: BuddySnapshot = [];
+      let sent: SessionCardSnapshot = [];
       core.subscribe((snapshot) => (sent = snapshot));
 
       await post(fixture("SessionStart-startup"));
@@ -652,7 +652,7 @@ describe("overlay core", () => {
     });
 
     it("never lets a subscriber change a Step already sent", async () => {
-      let sent: BuddySnapshot = [];
+      let sent: SessionCardSnapshot = [];
       core.subscribe((snapshot) => (sent = snapshot));
 
       await post(fixture("PostToolUse-PowerShell-subagent"));
@@ -664,7 +664,7 @@ describe("overlay core", () => {
     });
 
     it("keeps answering hooks and notifying others when a subscriber throws", async () => {
-      const snapshots: BuddySnapshot[] = [];
+      const snapshots: SessionCardSnapshot[] = [];
       core.subscribe(() => {
         throw new Error("renderer gone");
       });
@@ -679,15 +679,15 @@ describe("overlay core", () => {
 
   describe("permission Holds", () => {
     const session = { session_id: "asking" };
-    const buddy = (sessionId = "asking") => core.getBuddies().find((b) => b.sessionId === sessionId);
+    const card = (sessionId = "asking") => core.getSessionCards().find((b) => b.sessionId === sessionId);
     const holds = (sessionId = "asking") =>
-      (buddy(sessionId)?.holds ?? []).filter((h): h is PermissionHold => h.kind === "permission");
+      (card(sessionId)?.holds ?? []).filter((h): h is PermissionHold => h.kind === "permission");
 
-    it("Holds a PermissionRequest and shows its tool and input on the Buddy as Needs you", async () => {
+    it("Holds a PermissionRequest and shows its tool and input on the Session Card as Needs you", async () => {
       await post(fixture("UserPromptSubmit", session));
       const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
 
-      expect(buddy()?.state).toBe("needs-you");
+      expect(card()?.state).toBe("needs-you");
       expect(holds()).toEqual([
         {
           kind: "permission",
@@ -742,12 +742,12 @@ describe("overlay core", () => {
       expect(holds()[0]?.alwaysAllow).toEqual(expected);
     });
 
-    it("shows the folder each call would run in, which the Buddy's folder name alone can't tell apart", async () => {
+    it("shows the folder each call would run in, which the Session Card's folder name alone can't tell apart", async () => {
       await post(fixture("UserPromptSubmit", session));
       await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, cwd: "D:\\Old\\agent-monitor" }));
       await hold(fixture("PermissionRequest-Bash-suggestions", { ...session, cwd: undefined }));
 
-      expect(buddy()?.label.folder).toBe("agent-monitor");
+      expect(card()?.label.folder).toBe("agent-monitor");
       expect(holds().map((h) => h.cwd)).toEqual(["D:\\Old\\agent-monitor", ""]);
     });
 
@@ -764,7 +764,7 @@ describe("overlay core", () => {
 
     it.each([
       ["allow", { behavior: "allow" }, "working"],
-      // Like No in VS Code, Deny ends Claude's turn. That turn sends no Stop, so the Buddy goes to Idle itself.
+      // Like No in VS Code, Deny ends Claude's turn. That turn sends no Stop, so the Session Card goes to Idle itself.
       ["deny", { behavior: "deny", message: "The user denied this in Agent Monitor.", interrupt: true }, "idle"],
       [
         "always-allow",
@@ -782,7 +782,7 @@ describe("overlay core", () => {
         },
         "working",
       ],
-    ] as const)("answers the Session with %s, and the Buddy moves on", async (answer, expected, state) => {
+    ] as const)("answers the Session with %s, and the Session Card moves on", async (answer, expected, state) => {
       await post(fixture("UserPromptSubmit", session));
       const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
 
@@ -791,21 +791,21 @@ describe("overlay core", () => {
       const res = await response;
       expect(res.status).toBe(200);
       expect(JSON.parse(res.body)).toEqual(decision(expected));
-      expect(buddy()?.state).toBe(state);
+      expect(card()?.state).toBe(state);
       expect(holds()).toEqual([]);
     });
 
-    it("keeps a Buddy at Needs you after a Deny while another prompt still waits", async () => {
+    it("keeps a Session Card at Needs you after a Deny while another prompt still waits", async () => {
       await post(fixture("UserPromptSubmit", session));
       await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
       await hold(fixture("PermissionRequest-Bash-suggestions", session));
       const [powerShell, bash] = holds();
 
       core.answerPermission(powerShell!.id, "deny");
-      expect(buddy()?.state).toBe("needs-you");
+      expect(card()?.state).toBe("needs-you");
 
       core.answerPermission(bash!.id, "allow");
-      expect(buddy()?.state).toBe("working");
+      expect(card()?.state).toBe("working");
     });
 
     it("offers Always allow only when Claude Code sent permission suggestions", async () => {
@@ -817,11 +817,11 @@ describe("overlay core", () => {
       expect(holds()).toHaveLength(2);
     });
 
-    it("shows a Subagent's permission prompt on its parent Session's Buddy", async () => {
+    it("shows a Subagent's permission prompt on its parent Session's Card", async () => {
       await post(fixture("SubagentStart-general-purpose", session));
       await hold(fixture("PermissionRequest-PowerShell-subagent-suggestions", session));
 
-      expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["asking"]);
+      expect(core.getSessionCards().map((b) => b.sessionId)).toEqual(["asking"]);
       expect(holds()[0]).toMatchObject({
         toolName: "PowerShell",
         summary: "npm --version",
@@ -829,14 +829,14 @@ describe("overlay core", () => {
       });
     });
 
-    it("puts Buddies that need the user first, keeping the order Sessions were first seen", async () => {
+    it("puts Session Cards that need the user first, keeping the order Sessions were first seen", async () => {
       for (const id of ["first", "second", "third", "fourth"]) {
         await post(fixture("UserPromptSubmit", { session_id: id }));
       }
       await hold(fixture("PermissionRequest-PowerShell-suggestions", { session_id: "fourth" }));
       await hold(fixture("PermissionRequest-Bash-suggestions", { session_id: "second" }));
 
-      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([
+      expect(core.getSessionCards().map((b) => [b.sessionId, b.state])).toEqual([
         ["second", "needs-you"],
         ["fourth", "needs-you"],
         ["first", "working"],
@@ -844,7 +844,7 @@ describe("overlay core", () => {
       ]);
 
       core.answerPermission(holds("second")[0]!.id, "allow");
-      expect(core.getBuddies().map((b) => b.sessionId)).toEqual(["fourth", "first", "second", "third"]);
+      expect(core.getSessionCards().map((b) => b.sessionId)).toEqual(["fourth", "first", "second", "third"]);
     });
 
     describe("several at once", () => {
@@ -863,7 +863,7 @@ describe("overlay core", () => {
         core.answerPermission(grep!.id, "deny");
         expect(JSON.parse((await third.response).body).hookSpecificOutput.decision.behavior).toBe("deny");
         expect(holds().map((h) => h.toolName)).toEqual(["PowerShell", "Bash"]);
-        expect(buddy()?.state).toBe("needs-you");
+        expect(card()?.state).toBe("needs-you");
 
         // The first prompt's Hold ends; the second still has a quarter of its own left.
         await vi.advanceTimersByTimeAsync((HOLD_MS * 3) / 4);
@@ -876,7 +876,7 @@ describe("overlay core", () => {
         core.answerPermission(bash!.id, "allow");
         expect(JSON.parse((await second.response).body).hookSpecificOutput.decision.behavior).toBe("allow");
         // The fallen-through prompt still waits on VS Code.
-        expect(buddy()?.state).toBe("needs-you");
+        expect(card()?.state).toBe("needs-you");
       });
 
       it("Holds prompts from different Sessions independently", async () => {
@@ -925,7 +925,7 @@ describe("overlay core", () => {
       await fellThrough;
 
       expect(holds().map((h) => h.status)).toEqual(["fallen-through"]);
-      expect(buddy()?.state).toBe("needs-you");
+      expect(card()?.state).toBe("needs-you");
     });
 
     describe("answered in VS Code during the Hold", () => {
@@ -940,7 +940,7 @@ describe("overlay core", () => {
 
         expect(await response).toEqual({ status: 200, body: "" });
         expect(holds()).toEqual([]);
-        expect(buddy()?.state).toBe("working");
+        expect(card()?.state).toBe("working");
       });
 
       it("matches the tool call by tool name and input, whatever order the input's fields come in", async () => {
@@ -985,7 +985,7 @@ describe("overlay core", () => {
       beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
       afterEach(() => void vi.useRealTimers());
 
-      it("Falls through when the Hold ends: an empty 200, and the Buddy stays Needs you with no buttons", async () => {
+      it("Falls through when the Hold ends: an empty 200, and the Session Card stays Needs you with no buttons", async () => {
         await post(fixture("UserPromptSubmit", session));
         const { response } = await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
         const [held] = holds();
@@ -995,7 +995,7 @@ describe("overlay core", () => {
 
         await vi.advanceTimersByTimeAsync(1);
         expect(await response).toEqual({ status: 200, body: "" });
-        expect(buddy()?.state).toBe("needs-you");
+        expect(card()?.state).toBe("needs-you");
         expect(holds()).toEqual([{ ...held, status: "fallen-through" }]);
         // Its buttons no longer work: only VS Code can answer it now.
         expect(core.answerPermission(held!.id, "allow")).toBe(false);
@@ -1009,7 +1009,7 @@ describe("overlay core", () => {
         await post(fixture("PostToolUse-PowerShell", session));
 
         expect(holds()).toEqual([]);
-        expect(buddy()?.state).toBe("working");
+        expect(card()?.state).toBe("working");
       });
 
       it.each([
@@ -1021,12 +1021,12 @@ describe("overlay core", () => {
         await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
         await vi.advanceTimersByTimeAsync(HOLD_MS);
         await post(fixture("Stop", session));
-        expect(buddy()?.state).toBe("needs-you");
+        expect(card()?.state).toBe("needs-you");
 
         await post(fixture(next, session));
 
         expect(holds()).toEqual([]);
-        expect(buddy()?.state).toBe(state);
+        expect(card()?.state).toBe(state);
       });
     });
 
@@ -1044,14 +1044,14 @@ describe("overlay core", () => {
     // A question comes as a PermissionRequest for AskUserQuestion. VS Code shows it at the same
     // time, and whichever is answered first wins, as for a permission prompt.
     const session = { session_id: "asking" };
-    const buddy = () => core.getBuddies().find((b) => b.sessionId === "asking");
-    const holds = () => (buddy()?.holds ?? []).filter((h): h is QuestionHold => h.kind === "question");
+    const card = () => core.getSessionCards().find((b) => b.sessionId === "asking");
+    const holds = () => (card()?.holds ?? []).filter((h): h is QuestionHold => h.kind === "question");
 
-    it("Holds a question and shows it with its options on the Buddy as Needs you", async () => {
+    it("Holds a question and shows it with its options on the Session Card as Needs you", async () => {
       await post(fixture("UserPromptSubmit", session));
       const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
 
-      expect(buddy()?.state).toBe("needs-you");
+      expect(card()?.state).toBe("needs-you");
       expect(holds()).toEqual([
         {
           kind: "question",
@@ -1086,7 +1086,7 @@ describe("overlay core", () => {
       },
     });
 
-    it("answers a single-select question with the option chosen, and the Buddy goes back to Working", async () => {
+    it("answers a single-select question with the option chosen, and the Session Card goes back to Working", async () => {
       await post(fixture("UserPromptSubmit", session));
       const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
 
@@ -1097,7 +1097,7 @@ describe("overlay core", () => {
       expect(JSON.parse(res.body)).toEqual(
         answered(recorded.questions, { "What is your favourite colour?": "Green" }),
       );
-      expect(buddy()?.state).toBe("working");
+      expect(card()?.state).toBe("working");
       expect(holds()).toEqual([]);
     });
 
@@ -1192,11 +1192,11 @@ describe("overlay core", () => {
     it("answers a question only as a question, and a permission prompt only as one", async () => {
       await hold(asking([colours]));
       await hold(fixture("PermissionRequest-Bash-suggestions", session));
-      const [question, permission] = buddy()!.holds;
+      const [question, permission] = card()!.holds;
 
       expect(core.answerPermission(question!.id, "allow")).toBe(false);
       expect(core.answerQuestion(permission!.id, [{ options: ["Red"], other: "" }])).toBe(false);
-      expect(buddy()!.holds).toHaveLength(2);
+      expect(card()!.holds).toHaveLength(2);
     });
 
     it("ends the Hold when the question is answered in VS Code, though its PostToolUse adds the answers to the input", async () => {
@@ -1207,7 +1207,7 @@ describe("overlay core", () => {
 
       expect(await response).toEqual({ status: 200, body: "" });
       expect(holds()).toEqual([]);
-      expect(buddy()?.state).toBe("working");
+      expect(card()?.state).toBe("working");
     });
 
     it("recognises the question answered in VS Code by its questions alone, whatever else its PostToolUse adds", async () => {
@@ -1245,15 +1245,15 @@ describe("overlay core", () => {
       const res = await post(fixture("PermissionRequest-AskUserQuestion", { ...session, tool_input: toolInput }));
 
       expect(res).toEqual({ status: 200, body: "" });
-      expect(buddy()?.holds).toEqual([]);
-      expect(buddy()?.state).toBe("working");
+      expect(card()?.holds).toEqual([]);
+      expect(card()?.state).toBe("working");
     });
 
     describe("expiry", () => {
       beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
       afterEach(() => void vi.useRealTimers());
 
-      it("Falls through when the Hold ends: an empty 200, and the Buddy stays Needs you, showing the question it can no longer answer", async () => {
+      it("Falls through when the Hold ends: an empty 200, and the Session Card stays Needs you, showing the question it can no longer answer", async () => {
         await post(fixture("UserPromptSubmit", session));
         const { response } = await hold(fixture("PermissionRequest-AskUserQuestion", session));
         const [held] = holds();
@@ -1263,7 +1263,7 @@ describe("overlay core", () => {
 
         await vi.advanceTimersByTimeAsync(1);
         expect(await response).toEqual({ status: 200, body: "" });
-        expect(buddy()?.state).toBe("needs-you");
+        expect(card()?.state).toBe("needs-you");
         expect(holds()).toEqual([{ ...held, status: "fallen-through" }]);
         expect(core.answerQuestion(held!.id, [{ options: ["Red"], other: "" }])).toBe(false);
       });
@@ -1280,7 +1280,7 @@ describe("overlay core", () => {
         await post(fixture(next, session));
 
         expect(holds()).toEqual([]);
-        expect(buddy()?.state).toBe(state);
+        expect(card()?.state).toBe(state);
       });
     });
   });
@@ -1403,7 +1403,7 @@ describe("overlay core", () => {
       });
 
       await expect(attempt).rejects.toThrow();
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     });
 
     it("fails to listen on a port that's already in use", async () => {
@@ -1416,7 +1416,7 @@ describe("overlay core", () => {
   describe("bad requests", () => {
     it("rejects a body that isn't JSON with 400, then keeps serving", async () => {
       expect((await post("{not json")).status).toBe(400);
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
 
       expect((await post(fixture("SessionStart-startup"))).status).toBe(200);
     });
@@ -1429,7 +1429,7 @@ describe("overlay core", () => {
       const res = await post(JSON.stringify(payload));
 
       expect(res.status).toBe(400);
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     });
 
     it("survives a SessionStart whose source isn't a string, and keeps serving", async () => {
@@ -1437,7 +1437,7 @@ describe("overlay core", () => {
       const res = await post(fixture("SessionStart-startup", { session_id: "odd", source: { toString: 1 } }));
 
       expect(res).toEqual({ status: 200, body: "" });
-      expect(core.getBuddies().map((b) => [b.sessionId, b.state])).toEqual([["odd", "idle"]]);
+      expect(core.getSessionCards().map((b) => [b.sessionId, b.state])).toEqual([["odd", "idle"]]);
       expect((await post(fixture("UserPromptSubmit", { session_id: "odd" }))).status).toBe(200);
     });
 
@@ -1447,9 +1447,9 @@ describe("overlay core", () => {
         await post(fixture("SessionStart-startup", { session_id: "s" }));
         await post(fixture("SessionStart-startup", { session_id: "s", hook_event_name: event }));
 
-        expect(core.getBuddies().map((b) => b.state)).toEqual(["idle"]);
+        expect(core.getSessionCards().map((b) => b.state)).toEqual(["idle"]);
         // Electron sends snapshots with the structured clone algorithm.
-        expect(() => structuredClone(core.getBuddies())).not.toThrow();
+        expect(() => structuredClone(core.getSessionCards())).not.toThrow();
       },
     );
 
@@ -1457,7 +1457,7 @@ describe("overlay core", () => {
       expect((await post(fixture("SessionStart-startup"), { pathname: "/other" })).status).toBe(404);
       expect((await post(fixture("SessionStart-startup"), { method: "GET" })).status).toBe(404);
       expect((await post(fixture("SessionStart-startup"), { method: "PUT" })).status).toBe(404);
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     });
 
     it("accepts a POST to /hooks itself", async () => {
@@ -1517,11 +1517,11 @@ describe("overlay core", () => {
       ["missing", undefined],
       ["wrong", "not-the-secret"],
       ["empty", ""],
-    ])("rejects a request whose secret is %s with 401 and creates no Buddy", async (_, secret) => {
+    ])("rejects a request whose secret is %s with 401 and creates no Session Card", async (_, secret) => {
       const res = await post(fixture("SessionStart-startup"), { secret });
 
       expect(res.status).toBe(401);
-      expect(core.getBuddies()).toEqual([]);
+      expect(core.getSessionCards()).toEqual([]);
     });
   });
 });

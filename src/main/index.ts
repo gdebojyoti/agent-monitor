@@ -3,7 +3,7 @@
 // fed by the overlay core over IPC.
 import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain, screen } from "electron";
-import { PERMISSION_ANSWERS, type PermissionAnswer, type QuestionAnswer } from "../shared/buddy";
+import { PERMISSION_ANSWERS, type PermissionAnswer, type QuestionAnswer } from "../shared/session-card";
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
 import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
@@ -47,7 +47,7 @@ function createOverlayWindow(core: OverlayCore) {
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    // Clicking a Buddy, a Step or an answer must not take keyboard focus from the app the user is
+    // Clicking a Session Card, a Step or an answer must not take keyboard focus from the app the user is
     // typing in. Only clicking into a question's "Other" field makes the overlay focusable, until
     // the user is done with it (see IPC.keyboardFocus).
     focusable: false,
@@ -58,7 +58,7 @@ function createOverlayWindow(core: OverlayCore) {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      // Keep rendering Buddy changes while another window has focus.
+      // Keep rendering Session Card changes while another window has focus.
       backgroundThrottling: false,
     },
   });
@@ -68,7 +68,7 @@ function createOverlayWindow(core: OverlayCore) {
   window.on("blur", () => window.setFocusable(false));
 
   const unsubscribe = core.subscribe((snapshot) => {
-    if (!window.isDestroyed()) window.webContents.send(IPC.buddiesChanged, snapshot);
+    if (!window.isDestroyed()) window.webContents.send(IPC.sessionCardsChanged, snapshot);
   });
   window.on("closed", () => {
     unsubscribe();
@@ -145,7 +145,7 @@ async function start() {
     );
   }
 
-  ipcMain.handle(IPC.getBuddies, () => core.getBuddies());
+  ipcMain.handle(IPC.getSessionCards, () => core.getSessionCards());
   ipcMain.handle(IPC.getStepDetails, (_event, sessionId: unknown, stepId: unknown) =>
     typeof sessionId === "string" && typeof stepId === "number" ? core.getStepDetails(sessionId, stepId) : null,
   );

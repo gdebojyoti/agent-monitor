@@ -1,11 +1,11 @@
 // The bridge between the Electron main process and the renderer.
-import type { BuddySnapshot, PermissionAnswer, QuestionAnswer, StepDetails } from "./buddy";
+import type { SessionCardSnapshot, PermissionAnswer, QuestionAnswer, StepDetails } from "./session-card";
 
 export const IPC = {
-  /** renderer → main (invoke): the current Buddy snapshot. */
-  getBuddies: "buddies:get",
-  /** main → renderer: a new Buddy snapshot after every change. */
-  buddiesChanged: "buddies:changed",
+  /** renderer → main (invoke): the current Session Card snapshot. */
+  getSessionCards: "session-cards:get",
+  /** main → renderer: a new Session Card snapshot after every change. */
+  sessionCardsChanged: "session-cards:changed",
   /** renderer → main (invoke): one Step's input and result. */
   getStepDetails: "steps:get-details",
   /** renderer → main (invoke): the user's answer to a held permission prompt. */
@@ -25,9 +25,9 @@ export const IPC = {
 
 /** What the preload script exposes to the renderer as `window.agentMonitor`. */
 export interface AgentMonitorApi {
-  getBuddies(): Promise<BuddySnapshot>;
+  getSessionCards(): Promise<SessionCardSnapshot>;
   /** Calls the listener with every new snapshot. Returns an unsubscribe function. */
-  onBuddies(listener: (snapshot: BuddySnapshot) => void): () => void;
+  onSessionCards(listener: (snapshot: SessionCardSnapshot) => void): () => void;
   /** A Step's input and result, or null once the Step has been dropped. */
   getStepDetails(sessionId: string, stepId: number): Promise<StepDetails | null>;
   /** Answers a held permission prompt. False if it can't be answered any more. */

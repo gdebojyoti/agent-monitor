@@ -2,7 +2,7 @@
 // user's answers into the `answers` map that goes back in it (hooks docs, "PermissionRequest":
 // an allow decision's `updatedInput` replaces the tool's input).
 
-import type { Question, QuestionAnswer, QuestionOption } from "../../shared/buddy";
+import type { Question, QuestionAnswer, QuestionOption } from "../../shared/session-card";
 
 /** The tool Claude uses to ask the user questions. */
 export const QUESTION_TOOL = "AskUserQuestion";

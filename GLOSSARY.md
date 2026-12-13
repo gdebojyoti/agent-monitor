@@ -11,15 +11,15 @@ One Claude Code conversation, identified by its session ID. Clearing or resuming
 _Avoid_: Agent, conversation, chat
 
 **Subagent**:
-A helper spawned by a Session to do part of its work. It has no Buddy of its own; it appears as Steps inside its parent Session.
+A helper spawned by a Session to do part of its work. It has no Session Card of its own; it appears as Steps inside its parent Session.
 _Avoid_: Agent, child session
 
-**Buddy**:
-The overlay's on-screen representation of exactly one Session.
-_Avoid_: Avatar, icon, agent
+**Session Card**:
+The overlay's on-screen representation of exactly one Session. "Card" alone is fine where it can't be mistaken for anything else.
+_Avoid_: Buddy, Session (for the card itself), avatar, icon, agent, panel
 
 **Step**:
-One recorded thing a Session did, such as a tool call and its outcome, shown in order in the Buddy's detail view.
+One recorded thing a Session did, such as a tool call and its outcome, shown in order in the Session Card's detail view.
 _Avoid_: Event, action, log entry
 
 ### Session states
@@ -50,9 +50,9 @@ Giving up a Hold (overlay not running, or time ran out) so the Session's normal 
 _Avoid_: Timeout, fallback
 
 **Jump back**:
-Bringing a Session's VS Code window to the front with the Session's Claude Code tab open, from the arrow on its Buddy.
+Bringing a Session's VS Code window to the front with the Session's Claude Code tab open, from the arrow on its Session Card.
 _Avoid_: Focus, go to, switch
 
 **Dismiss**:
-The user removing a Buddy from the overlay once its Session is done. A Dismissed Session's Buddy reappears if the Session does anything new.
+The user removing a Session Card from the overlay once its Session is done. A Dismissed Session's Card reappears if the Session does anything new.
 _Avoid_: Close, delete, cross off
