@@ -1,7 +1,59 @@
+/*
+ * Geist and Geist Mono, bundled (SIL Open Font License: assets/fonts/OFL.txt). Latin and Latin
+ * Extended only, as Google Fonts splits them: text in other scripts falls back to the next font.
+ * Geist is a variable font, so one file covers every weight the overlay uses.
+ */
+@font-face {
+  font-family: "Geist";
+  font-weight: 400 600;
+  font-display: block;
+  src: url("./assets/fonts/geist-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-weight: 400 600;
+  font-display: block;
+  src: url("./assets/fonts/geist-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-weight: 400;
+  font-display: block;
+  src: url("./assets/fonts/geist-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-weight: 400;
+  font-display: block;
+  src: url("./assets/fonts/geist-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
+
+  --card-background: #16181d;
+  --code-background: #0f1115;
+  --text: #e6e8eb;
+  --text-dimmer: #c9cdd3;
+  --text-muted: #9097a1;
+  --line: rgb(255 255 255 / 0.08);
+  --hover: rgb(255 255 255 / 0.09);
+  --needs-you: #f5b54a;
+  --idle: #3fb871;
+  --failed: #f85149;
+  --ended-mark: #5b616b;
+  /* The ring or box of an option not chosen. */
+  --mark-off: #6b7280;
+  --mono: "Geist Mono", "Cascadia Mono", Consolas, monospace;
 }
 
 html,
@@ -25,38 +77,96 @@ html {
   padding: 2px;
 }
 
+.icon {
+  flex: none;
+  display: block;
+}
+
 .session-cards {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
+/*
+ * The window has no room around the Session Cards (it would catch clicks meant for what's
+ * underneath), so a Session Card glows inside its border: an inset shadow on a layer between the
+ * Session Card's background and its content, which only its opacity animates.
+ */
 .session-card {
+  position: relative;
+  isolation: isolate;
   border-radius: 10px;
-  background: rgb(24 24 27 / 0.88);
-  border: 1px solid rgb(255 255 255 / 0.08);
-  border-left: 3px solid var(--session-card-colour);
-  color: #f4f4f5;
+  background: var(--card-background);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
+  color: var(--text);
   transition: opacity 200ms ease-out;
   overflow: hidden;
 }
 
-.session-card__top {
-  display: flex;
+.session-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px var(--glow-ring, transparent),
+    inset 0 0 24px var(--glow-haze, transparent);
+  opacity: 0;
 }
 
-/* The top of the Session Card, but for the jump back arrow and Dismiss, is a button that shows or hides its Steps. */
+.session-card--needs-you {
+  border-color: rgb(245 181 74 / 0.45);
+  --glow-ring: rgb(245 181 74 / 0.14);
+  --glow-haze: rgb(245 181 74 / 0.22);
+}
+
+/*
+ * A slow, low-contrast glow while the overlay can still answer, so it's noticed without sound or a
+ * notification. Once every prompt has fallen through to VS Code, only the outline is left.
+ */
+.session-card--holding::after {
+  animation: hold-glow 1s ease-in-out infinite alternate;
+}
+
+.session-card--idle {
+  border-color: rgb(63 184 113 / 0.35);
+  --glow-ring: rgb(63 184 113 / 0.16);
+  --glow-haze: rgb(63 184 113 / 0.3);
+}
+
+/* Three pulses each time the Session Card turns Idle, then the steady edge. */
+.session-card--just-idle::after {
+  animation: idle-glow 1.5s ease-out 3;
+}
+
+.session-card--ended {
+  opacity: 0.55;
+}
+
+.session-card__top {
+  position: relative;
+}
+
+/*
+ * The top of the Session Card is a button that shows or hides its Steps. The jump back and
+ * Dismiss buttons sit over its top-right corner, in a column it leaves empty on the first row.
+ */
 .session-card__header {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: 20px minmax(0, 1fr) auto 48px;
+  grid-template-rows: 24px;
   align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 0;
-  padding: 8px 4px 8px 10px;
+  column-gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 8px 11px 12px;
   border: 0;
   background: none;
   color: inherit;
@@ -66,30 +176,36 @@ html {
 }
 
 .session-card__header:hover {
-  background: rgb(255 255 255 / 0.04);
+  background: rgb(255 255 255 / 0.03);
 }
 
-.session-card__jump,
-.session-card__dismiss {
-  flex: none;
-  width: 30px;
+.session-card__actions {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+  display: flex;
+}
+
+.session-card__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   border: 0;
-  background: none;
-  color: #a1a1aa;
-  font: inherit;
-  font-size: 15px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
 }
 
-.session-card__jump:hover,
-.session-card__dismiss:hover {
-  background: rgb(255 255 255 / 0.08);
-  color: #f4f4f5;
+.session-card__action:hover {
+  background: var(--hover);
 }
 
 .session-card__header:focus-visible,
-.session-card__jump:focus-visible,
-.session-card__dismiss:focus-visible,
+.session-card__action:focus-visible,
 .step__line:focus-visible {
   outline: 2px solid var(--session-card-colour);
   outline-offset: -2px;
@@ -98,18 +214,13 @@ html {
 .session-card__initial {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--session-card-colour);
-  color: #18181b;
-  font-weight: 700;
-}
-
-.session-card__label {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  color: #0e0f12;
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .session-card__folder,
@@ -120,414 +231,749 @@ html {
 }
 
 .session-card__folder {
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.session-card--working .session-card__folder {
+  color: var(--text-dimmer);
+}
+
+.session-card--ended .session-card__folder {
+  color: var(--text-muted);
 }
 
 .session-card__prompt {
-  color: #a1a1aa;
+  grid-column: 2 / -1;
   font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
 }
 
 .session-card__state {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
-  color: #d4d4d8;
-}
-
-.session-card__state::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #71717a;
-}
-
-.session-card--working .session-card__state::before {
-  background: #4ade80;
-  animation: working-pulse 1.2s ease-in-out infinite;
-}
-
-.session-card--needs-you .session-card__state::before {
-  background: #fbbf24;
-}
-
-/* A Session Card that needs the user pulses, so it's noticed without sound or a notification. */
-.session-card--needs-you {
-  animation: needs-you-pulse 1.6s ease-in-out infinite;
-}
-
-.hold {
-  margin: 0 10px 8px;
-  padding: 8px;
-  border-radius: 6px;
-  background: rgb(251 191 36 / 0.08);
-  border: 1px solid rgb(251 191 36 / 0.25);
   font-size: 12px;
+  color: var(--text-muted);
 }
 
-.hold + .hold {
-  margin-top: -2px;
+.session-card--needs-you .session-card__state {
+  color: var(--needs-you);
+  font-weight: 500;
 }
 
-.hold__ask,
-.hold__summary,
-.hold__fallen-through {
+.session-card--idle .session-card__state {
+  color: var(--idle);
+  font-weight: 500;
+}
+
+/* Prompts and questions, each below a line of its own. */
+.hold {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 1px 8px 0 12px;
+  padding: 12px 0 11px;
+  border-top: 1px solid var(--line);
+}
+
+.hold.question {
+  gap: 14px;
+}
+
+.hold p {
   margin: 0;
 }
 
+.hold__ask {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.hold__ask strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .hold__summary {
-  margin-top: 2px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-family: "Cascadia Mono", Consolas, monospace;
-  font-size: 11px;
-  color: #d4d4d8;
+  padding: 8px 10px;
+  border: 1px solid rgb(255 255 255 / 0.06);
+  border-radius: 8px;
+  background: var(--code-background);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: #d6d9de;
+  word-break: break-all;
 }
 
 .hold__cwd {
-  margin: 1px 0 0;
-  font-family: "Cascadia Mono", Consolas, monospace;
-  font-size: 11px;
-  color: #a1a1aa;
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 17px;
 }
 
+.hold__cwd .icon {
+  margin-top: 2px;
+}
+
+.hold__cwd span {
+  min-width: 0;
+  word-break: break-all;
+}
+
+/* "Full input": a button that opens into one box with the input below it. */
 .hold__input {
-  margin-top: 4px;
-  font-size: 11px;
-  color: #a1a1aa;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .hold__input summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.hold__input summary::-webkit-details-marker {
+  display: none;
+}
+
+.hold__input summary:hover {
+  background: var(--hover);
+}
+
+.hold__input[open] summary {
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+.hold__input[open] summary .icon {
+  transform: rotate(180deg);
+}
+
+/* Everything in it wraps: it never scrolls sideways. */
+.hold__input-body {
+  max-height: 220px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--code-background);
+  scrollbar-width: thin;
+}
+
+.hold__input .step-details--none {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.hold__always-allow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px dashed rgb(255 255 255 / 0.12);
+  border-radius: 8px;
+}
+
+.hold__always-allow-title {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hold__always-allow ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hold__always-allow li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.hold__always-allow li .icon {
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.hold__always-allow-button {
+  align-self: flex-start;
+  margin-top: 2px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 
-.hold__input .step-details {
-  margin: 4px 0 0;
-  max-height: 160px;
+.hold__always-allow-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.countdown {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.countdown__track {
+  flex: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.countdown__bar {
+  height: 100%;
+  border-radius: 1px;
+  background: var(--needs-you);
+  transform-origin: left;
+  animation-name: countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+.countdown__text {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .hold__answers {
   display: flex;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 10px;
 }
 
 .hold__answer {
   flex: 1;
-  padding: 4px 6px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 5px;
-  background: rgb(255 255 255 / 0.06);
-  color: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  border-radius: 8px;
   font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
 
-.hold__answer:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.12);
+.hold__answer--deny {
+  border: 1px solid rgb(255 123 114 / 0.45);
+  background: rgb(248 81 73 / 0.08);
+  color: #ff7b72;
 }
 
-.hold__answer:disabled {
+.hold__answer--deny:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.hold__answer--allow {
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: #1f7a3a;
+  color: #ffffff;
+}
+
+.hold__answer--allow:hover:not(:disabled) {
+  filter: brightness(1.25);
+}
+
+.hold__submit {
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--card-background);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hold__submit:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+
+.hold__answer:disabled,
+.hold__always-allow-button:disabled,
+.hold__submit:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.hold__answer--allow {
-  background: rgb(34 197 94 / 0.25);
-  border-color: rgb(34 197 94 / 0.5);
+/* "Part of the input isn't shown here…" and "Answer in VS Code". */
+.hold__notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: #f5c26b;
 }
 
-.hold__answer--allow:hover:not(:disabled) {
-  background: rgb(34 197 94 / 0.4);
-}
-
-.hold__answer--deny {
-  background: rgb(239 68 68 / 0.2);
-  border-color: rgb(239 68 68 / 0.45);
-}
-
-.hold__answer--deny:hover:not(:disabled) {
-  background: rgb(239 68 68 / 0.35);
-}
-
-.hold__warning {
-  margin: 6px 0 0;
-  color: #fbbf24;
-  font-size: 11px;
-}
-
-.hold__always-allow {
-  margin-top: 6px;
-  font-size: 11px;
-  color: #a1a1aa;
-}
-
-.hold__always-allow p {
-  margin: 0;
-}
-
-.hold__always-allow ul {
-  margin: 2px 0 0;
-  padding-left: 16px;
-  color: #d4d4d8;
-  overflow-wrap: anywhere;
-}
-
-.hold__fallen-through {
-  margin-top: 6px;
-  color: #fbbf24;
-  font-weight: 600;
+.hold__notice-icon {
+  padding-top: 1px;
+  color: var(--needs-you);
 }
 
 .question__field {
-  margin: 6px 0 0;
+  margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.question__divider {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 
 .question__text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
   padding: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+}
+
+.question__tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .question__header {
-  margin-right: 6px;
-  padding: 0 5px;
+  padding: 1px 6px;
   border-radius: 4px;
-  background: rgb(255 255 255 / 0.1);
-  color: #d4d4d8;
-  font-size: 10px;
-  font-weight: 600;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--text-dimmer);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
 }
 
 .question__hint {
-  margin: 2px 0 0;
-  color: #a1a1aa;
-  font-size: 11px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.question__question {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .question__options {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 4px;
+  gap: 6px;
 }
 
 .question__option {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
-  padding: 4px 6px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 5px;
-  background: rgb(255 255 255 / 0.06);
-  color: inherit;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.02);
+  color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.question__option:hover:not(:disabled) {
-  background: rgb(255 255 255 / 0.12);
-}
-
 .question__option--chosen {
-  background: rgb(34 197 94 / 0.25);
-  border-color: rgb(34 197 94 / 0.5);
+  border-color: rgb(255 255 255 / 0.34);
+  background: rgb(255 255 255 / 0.06);
 }
 
-.question__option--chosen:hover:not(:disabled) {
-  background: rgb(34 197 94 / 0.4);
+.question__option:hover:not(:disabled) {
+  background: var(--hover);
 }
 
 .question__option:disabled {
   cursor: default;
 }
 
+.question__mark {
+  padding-top: 1px;
+}
+
+.question__option-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.question__label {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.question__description {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Short multi-select options, side by side. */
+.question__options--chips {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.question__options--chips .question__option {
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 4px 10px 4px 8px;
+}
+
+.question__options--chips .question__mark {
+  padding-top: 0;
+}
+
+.question__options--chips .question__label {
+  font-weight: 400;
+}
+
+/* A fallen-through question's options: plain text, as only VS Code can answer it now. */
 .question__listed {
-  margin: 4px 0 0;
-  padding: 0 0 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
   list-style: none;
-  color: #d4d4d8;
 }
 
 .question__listed li {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 6px;
-  margin-top: 2px;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
 }
 
-.question__tick {
-  flex: none;
-}
-
-.question__label {
-  font-weight: 600;
-}
-
-.question__description {
-  flex-basis: 100%;
-  color: #a1a1aa;
-  font-size: 11px;
+.question__listed .question__label {
+  font-weight: 400;
 }
 
 .question__other {
   box-sizing: border-box;
   width: 100%;
-  margin-top: 4px;
-  padding: 4px 6px;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 5px;
-  background: rgb(0 0 0 / 0.3);
-  color: inherit;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-background);
+  color: var(--text);
   font: inherit;
+  font-size: 12px;
+}
+
+.question__other::placeholder {
+  color: var(--text-muted);
 }
 
 .question__other:focus {
-  outline: 1px solid rgb(251 191 36 / 0.6);
+  outline: 2px solid var(--text-muted);
+  outline-offset: 1px;
 }
 
-.session-card--ended {
-  opacity: 0.55;
-}
-
+/* The Steps, below a line of their own like a prompt. */
 .steps {
-  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 1px 8px 0 12px;
+  padding: 12px 0 11px;
+  border-top: 1px solid var(--line);
+}
+
+.steps__title,
+.steps__empty {
   margin: 0;
-  padding: 2px 0 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.steps__empty {
+  padding: 0 6px;
+  font-size: 12px;
+}
+
+.steps__list,
+.step-run ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps__list {
   max-height: 320px;
   overflow-y: auto;
-  border-top: 1px solid rgb(255 255 255 / 0.08);
+  scrollbar-width: thin;
 }
 
-.steps--empty {
-  padding: 6px 10px 8px;
-  color: #a1a1aa;
-  font-size: 12px;
-  overflow: visible;
+/* A Subagent's run of Steps, indented under a line. */
+.step-run ol {
+  margin-left: 13px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+
+/* Subagents running side by side take turns: a gap shows where one's run ends and the next's begins. */
+.step-run + .step-run {
+  margin-top: 6px;
 }
 
 .step__line {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
   width: 100%;
-  padding: 3px 10px;
+  height: 26px;
+  padding: 0 6px;
   border: 0;
-  background: none;
+  border-radius: 6px;
+  background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12px;
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.step__line:hover {
-  background: rgb(255 255 255 / 0.05);
+.step__line[aria-expanded="true"] {
+  background: rgb(255 255 255 / 0.06);
 }
 
-.step--by-subagent .step__line {
-  padding-left: 22px;
+.step__line:hover {
+  background: var(--hover);
 }
 
 .step__mark {
   flex: none;
-  width: 10px;
-  color: #4ade80;
-  font-size: 10px;
-}
-
-.step--failed .step__mark {
-  color: #f87171;
+  display: flex;
+  justify-content: center;
+  width: 14px;
+  color: var(--text-muted);
 }
 
 .step__name {
-  flex: none;
-  font-weight: 600;
-}
-
-.step__summary {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #a1a1aa;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.step--failed .step__name {
+  color: #ff7b72;
+}
+
+.step__summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* Which Subagent took the Step, when several Subagents' Steps are listed. */
+.step__subagent {
+  flex: none;
+  max-width: 90px;
+  margin-left: auto;
+  padding: 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--text-dimmer);
+  font-size: 10.5px;
+  line-height: 16px;
 }
 
 .step-details {
-  margin: 0 10px 6px 26px;
-  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   max-height: 240px;
-  overflow: auto;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 0.35);
-  font-size: 11px;
+  margin: 2px 0 6px 22px;
+  padding: 10px;
+  /* Everything in it wraps: it never scrolls sideways. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  border: 1px solid rgb(255 255 255 / 0.06);
+  border-radius: 8px;
+  background: var(--code-background);
+  scrollbar-width: thin;
+}
+
+.step-details section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.step-details section + section {
+  margin-top: 2px;
 }
 
 .step-details h3 {
-  margin: 4px 0 2px;
+  margin: 0;
   font-size: 11px;
   font-weight: 600;
-  color: #d4d4d8;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
 }
 
-.step-details section:first-child h3 {
-  margin-top: 0;
+.step-details h3.step-details__error {
+  color: #ff7b72;
 }
 
-.step-details pre {
+.step-details--none {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* A Step's details or a prompt's input: field by field, every line wrapped. */
+.detail-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0;
-  white-space: pre-wrap;
+}
+
+.detail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.detail-field dt {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-muted);
   overflow-wrap: anywhere;
-  font-family: "Cascadia Mono", Consolas, monospace;
-  color: #e4e4e7;
 }
 
-.step-details__fields {
+.detail-field dd {
   margin: 0;
 }
 
-.step-details__fields dt {
-  color: #a1a1aa;
-}
-
-.step-details__fields dd {
-  margin: 0 0 3px 8px;
-}
-
-.step-details__none {
+.detail-text {
   margin: 0;
-  color: #a1a1aa;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: #d6d9de;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
-@keyframes working-pulse {
-  50% {
-    opacity: 0.3;
+/* What the core left out of long text, so it isn't taken for part of it. */
+.detail-text__left-out {
+  display: block;
+  margin: 4px 0;
+  padding: 2px 0;
+  border-top: 1px dashed rgb(245 181 74 / 0.45);
+  border-bottom: 1px dashed rgb(245 181 74 / 0.45);
+  color: #f5c26b;
+  font-style: italic;
+}
+
+.detail-none {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+@keyframes hold-glow {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
   }
 }
 
-@keyframes needs-you-pulse {
-  50% {
-    box-shadow: 0 0 0 2px rgb(251 191 36 / 0.45);
+/* Named in App.tsx (IDLE_GLOW_ANIMATION), which waits for it to end: rename both together. */
+@keyframes idle-glow {
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 
+@keyframes countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* With Windows' animation effects off: no glows, just the steady look. The countdown still runs down. */
 @media (prefers-reduced-motion: reduce) {
-  .session-card--working .session-card__state::before,
-  .session-card--needs-you {
+  .session-card--holding::after,
+  .session-card--just-idle::after {
     animation: none;
-  }
-
-  /* Still marked out, just without moving. */
-  .session-card--needs-you {
-    box-shadow: 0 0 0 2px rgb(251 191 36 / 0.45);
   }
 }

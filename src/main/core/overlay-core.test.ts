@@ -407,15 +407,15 @@ describe("overlay core", () => {
         return core.getStepDetails("stepping", step.id)!;
       };
 
-      it("keeps the first and last 5,000 characters of long text, cut at line breaks", async () => {
+      it("keeps the first and last 500 characters of long text, cut at line breaks", async () => {
         const { result } = await detailsOf({ tool_response: { stdout: longOutput, stderr: "" } });
         const stdout = (result as { stdout: string }).stdout;
 
         const [head, tail] = stdout.split(GAP.exec(stdout)![0]);
-        expect(head!.length).toBeLessThanOrEqual(5000);
-        expect(tail!.length).toBeLessThanOrEqual(5000);
-        expect(head!.length).toBeGreaterThan(4000);
-        expect(tail!.length).toBeGreaterThan(4000);
+        expect(head!.length).toBeLessThanOrEqual(500);
+        expect(tail!.length).toBeLessThanOrEqual(500);
+        expect(head!.length).toBeGreaterThan(400);
+        expect(tail!.length).toBeGreaterThan(400);
         // Whole lines only, from the very start and to the very end.
         const headLines = head!.split("\n");
         const tailLines = tail!.split("\n");
@@ -427,12 +427,12 @@ describe("overlay core", () => {
         expect(GAP.exec(stdout)![1]).toBe(omittedChars.toLocaleString("en-US"));
       });
 
-      it("cuts one long line at 5,000 characters from each end", async () => {
+      it("cuts one long line at 500 characters from each end", async () => {
         const line = "a".repeat(20_000) + "b".repeat(20_000);
         const { result } = await detailsOf({ tool_response: { stdout: line, stderr: "" } });
 
         expect((result as { stdout: string }).stdout).toBe(
-          "a".repeat(5000) + "\n… 30,000 characters not shown …\n" + "b".repeat(5000),
+          "a".repeat(500) + "\n… 39,000 characters not shown …\n" + "b".repeat(500),
         );
       });
 
@@ -476,8 +476,65 @@ describe("overlay core", () => {
         ]);
       });
 
-      it("keeps text of 10,000 characters or fewer whole", async () => {
-        const text = "x".repeat(10_000);
+      it.each(["Edit", "MultiEdit"])("leaves out the whole file before the change from %s's result", async (tool) => {
+        // The fields of a recorded Edit result, with short values.
+        const { result } = await detailsOf({
+          tool_name: tool,
+          tool_input: { file_path: "a.txt", old_string: "one", new_string: "two" },
+          tool_response: {
+            filePath: "a.txt",
+            oldString: "one",
+            newString: "two",
+            originalFile: "the whole file, before",
+            structuredPatch: [{ lines: ["-one", "+two"] }],
+            userModified: false,
+          },
+        });
+
+        expect(result).toEqual({
+          filePath: "a.txt",
+          oldString: "one",
+          newString: "two",
+          structuredPatch: [{ lines: ["-one", "+two"] }],
+          userModified: false,
+        });
+      });
+
+      it("leaves out the whole file, before and after, from Write's result: the file written is in its input", async () => {
+        // The fields of a recorded Write result that replaced a file, with short values.
+        const { input, result } = await detailsOf({
+          tool_name: "Write",
+          tool_input: { file_path: "a.txt", content: "the whole file, after" },
+          tool_response: {
+            type: "update",
+            filePath: "a.txt",
+            content: "the whole file, after",
+            structuredPatch: [{ lines: ["-before", "+after"] }],
+            originalFile: "the whole file, before",
+            userModified: false,
+          },
+        });
+
+        expect(input).toEqual({ file_path: "a.txt", content: "the whole file, after" });
+        expect(result).toEqual({
+          type: "update",
+          filePath: "a.txt",
+          structuredPatch: [{ lines: ["-before", "+after"] }],
+          userModified: false,
+        });
+      });
+
+      it("keeps fields with those names in other tools' results", async () => {
+        const { result } = await detailsOf({
+          tool_name: "SomeTool",
+          tool_response: { originalFile: "kept", content: "kept" },
+        });
+
+        expect(result).toEqual({ originalFile: "kept", content: "kept" });
+      });
+
+      it("keeps text of 1,000 characters or fewer whole", async () => {
+        const text = "x".repeat(1000);
         const { result } = await detailsOf({ tool_response: { stdout: text, stderr: "" } });
 
         expect(result).toEqual({ stdout: text, stderr: "" });
@@ -699,10 +756,22 @@ describe("overlay core", () => {
           inputShortened: false,
           alwaysAllow: ["Allow PowerShell(npm --version) for this project (just you)"],
           status: "held",
+          heldSince: expect.any(Number),
+          heldUntil: expect.any(Number),
           subagent: null,
         },
       ]);
       expect(await stillWaiting(response)).toBe(true);
+    });
+
+    it("says when the Hold started and when it Falls through, for the overlay's countdown", async () => {
+      const before = Date.now();
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+      const [held] = holds();
+
+      expect(held!.heldSince).toBeGreaterThanOrEqual(before);
+      expect(held!.heldSince).toBeLessThanOrEqual(Date.now());
+      expect(held!.heldUntil).toBe(held!.heldSince + HOLD_MS);
     });
 
     it.each([
@@ -1070,6 +1139,8 @@ describe("overlay core", () => {
             },
           ],
           status: "held",
+          heldSince: expect.any(Number),
+          heldUntil: expect.any(Number),
           subagent: null,
         },
       ]);

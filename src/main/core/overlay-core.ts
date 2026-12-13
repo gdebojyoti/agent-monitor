@@ -33,14 +33,14 @@ export const HOLD_MS = 50_000;
 
 /** Session Card colours, handed out in turn as Sessions are first seen. */
 export const SESSION_CARD_PALETTE: readonly string[] = [
-  "#f97316", // orange
-  "#3b82f6", // blue
-  "#22c55e", // green
-  "#a855f7", // purple
-  "#ec4899", // pink
-  "#eab308", // yellow
-  "#14b8a6", // teal
-  "#ef4444", // red
+  "#88b3f0", // cornflower
+  "#65d0dc", // sky
+  "#e6c2ad", // peach
+  "#9192f3", // violet
+  "#c76ac0", // magenta
+  "#e4c1fd", // orchid
+  "#91e5ca", // mint
+  "#e7ebf3", // pearl
 ];
 
 /**
@@ -372,6 +372,15 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
   /** Holds that haven't ended yet, held or fallen through, by id. */
   const holdsById = new Map<number, HoldRecord>();
 
+  /**
+   * When a new Hold starts and Falls through, for the overlay's countdown. Its timer starts as its
+   * request is taken on, straight after this.
+   */
+  function newHoldTimes() {
+    const heldSince = Date.now();
+    return { heldSince, heldUntil: heldSince + HOLD_MS };
+  }
+
   function newHold(session: SessionRecord, payload: HookPayload, subagent: Subagent | null): HoldRecord {
     const toolName = typeof payload.tool_name === "string" ? payload.tool_name : "";
     const suggestions = Array.isArray(payload.permission_suggestions) ? payload.permission_suggestions : [];
@@ -390,6 +399,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
         inputShortened: !sameJson(shownInput, payload.tool_input ?? null),
         alwaysAllow: Object.freeze(describePermissionUpdates(suggestions)),
         status: "held",
+        ...newHoldTimes(),
         subagent,
       }),
       toolName,
@@ -406,7 +416,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     return {
       session,
       suggestions: [],
-      hold: Object.freeze({ kind: "question", id: ++holdsMade, questions, status: "held", subagent }),
+      hold: Object.freeze({ kind: "question", id: ++holdsMade, questions, status: "held", ...newHoldTimes(), subagent }),
       toolName: QUESTION_TOOL,
       toolInput: payload.tool_input,
       respond: null,

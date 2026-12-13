@@ -102,7 +102,7 @@ function describeStep(
         },
         details: {
           input: payload.tool_input ?? null,
-          result: (failed ? payload.error : payload.tool_response) ?? null,
+          result: (failed ? payload.error : withoutWholeFiles(name, payload.tool_response)) ?? null,
         },
       };
     }
@@ -125,6 +125,26 @@ function describeStep(
     default:
       return null;
   }
+}
+
+/**
+ * The fields of a file-editing tool's result that repeat a whole file: `originalFile`, the file
+ * before the change, and for Write, `content`, the file it wrote, which is in its input already.
+ */
+const WHOLE_FILE_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Edit", ["originalFile"]],
+  ["MultiEdit", ["originalFile"]],
+  ["Write", ["originalFile", "content"]],
+]);
+
+/**
+ * A tool's result, without the copies of whole files that file-editing tools send back. Nobody
+ * reads a whole file in a Step's details, and the change itself is in the rest.
+ */
+function withoutWholeFiles(toolName: string, response: unknown): unknown {
+  const fields = WHOLE_FILE_FIELDS.get(toolName);
+  if (!fields || !isRecord(response)) return response;
+  return Object.fromEntries(Object.entries(response).filter(([key]) => !fields.includes(key)));
 }
 
 /** The input field each tool's summary comes from. Other tools use the first text in their input. */
@@ -196,13 +216,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Text in a Step's details longer than twice this keeps only this much of its start and of its end.
  * The overlay is for a quick look: the start shows what a command or file begins with, the end
- * shows how output finished (test summaries, the final error). The whole text is in VS Code.
+ * shows how output finished (test summaries, the final error). A few boxfuls at most: nobody reads
+ * thousands of characters there. The whole text is in VS Code.
  */
-const DETAIL_TEXT_KEPT_EACH_END = 5000;
+const DETAIL_TEXT_KEPT_EACH_END = 500;
 
 /** Values nested deeper than this in a Step's details are replaced, so walking them stays bounded. */
 const MAX_DETAIL_DEPTH = 100;
 
+/**
+ * This note and keptText's "… N characters not shown …" are found by their words in the overlay
+ * (LEFT_OUT_NOTE in the renderer's App.tsx), which sets them apart: change both together.
+ */
 const TOO_DEEP = "… nested too deeply to show …";
 
 /** What the core keeps of a Step's details: long text shortened, very deep nesting cut off. */
