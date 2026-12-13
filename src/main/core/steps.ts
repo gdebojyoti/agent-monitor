@@ -21,10 +21,13 @@ export interface StepLog {
   details(stepId: number): StepDetails | null;
 }
 
-export function createStepLog(): StepLog {
+/**
+ * `newStepId` gives each new Step its id. It's shared by every Session's log, so a Session Card removed
+ * and later recreated under the same session ID never reuses an id that an old request could still name.
+ */
+export function createStepLog(newStepId: () => number): StepLog {
   let steps: readonly Step[] = Object.freeze([]);
   const details = new Map<number, StepDetails>();
-  let nextId = 1;
 
   return {
     get steps() {
@@ -55,7 +58,7 @@ export function createStepLog(): StepLog {
         return true;
       }
 
-      const step: Step = Object.freeze({ id: nextId++, revision: 1, ...draft.step });
+      const step: Step = Object.freeze({ id: newStepId(), revision: 1, ...draft.step });
       if (step.subagent) Object.freeze(step.subagent);
       details.set(step.id, keptDetails(draft.details));
       const next = [...steps, step];

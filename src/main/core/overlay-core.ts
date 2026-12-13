@@ -260,6 +260,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
   let snapshot: SessionCardSnapshot = Object.freeze([]);
 
   let holdsMade = 0;
+  let stepsMade = 0;
 
   /**
    * Applies an event to its Session's Card. Returns the Session Card's state after it, "removed" or "ignored", and
@@ -296,7 +297,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
         awaitingFirstPrompt:
           event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
         runningSubagents: new Map(),
-        steps: createStepLog(),
+        steps: createStepLog(() => ++stepsMade),
         dismissed: false,
       };
       sessions.set(sessionId, session);

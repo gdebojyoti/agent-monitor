@@ -1304,6 +1304,20 @@ describe("overlay core", () => {
       expect(core.getStepDetails("done", stepId)).toBeNull();
     });
 
+    it("never reuses a removed Session Card's Step ids, so a late request for its details finds nothing", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      const oldStepId = core.getSessionCards()[0]!.steps[0]!.id;
+      await post(fixture("SessionEnd-clear", session));
+
+      // Resuming the cleared conversation reuses its session ID.
+      await post(fixture("SessionStart-resume", session));
+      await post(fixture("PostToolUse-Read", session));
+
+      expect(core.getSessionCards()[0]!.steps.map((s) => s.id)).not.toContain(oldStepId);
+      expect(core.getStepDetails("done", oldStepId)).toBeNull();
+    });
+
     it("keeps a Session Card that ended for any other reason, at Ended, until it's Dismissed", async () => {
       await post(fixture("SessionStart-startup", session));
       await post(fixture("SessionEnd-other", session));
