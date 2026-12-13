@@ -12,6 +12,8 @@ export const IPC = {
   answerPermission: "holds:answer-permission",
   /** renderer → main (invoke): the user's answers to a held question. */
   answerQuestion: "holds:answer-question",
+  /** renderer → main (invoke): jump back to a Session in VS Code. */
+  jumpBack: "sessions:jump-back",
   /**
    * renderer → main (invoke): true when the user has clicked into a text field (a question's
    * "Other"), so the overlay may take keyboard focus; false when they're done with it.
@@ -32,6 +34,8 @@ export interface AgentMonitorApi {
   answerPermission(holdId: number, answer: PermissionAnswer): Promise<boolean>;
   /** Answers a held question, one answer per question in order. False if it can't be answered any more. */
   answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): Promise<boolean>;
+  /** Brings the Session's VS Code window forward and opens its tab. Resolves once done, whether or not it worked. */
+  jumpBack(sessionId: string): Promise<void>;
   /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
   setKeyboardFocus(wanted: boolean): Promise<void>;
   setContentHeight(height: number): void;

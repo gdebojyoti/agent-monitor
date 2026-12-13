@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOverlayCore, HOLD_MS, type OverlayCore } from "../src/main/core/overlay-core";
 
 const SECRET = "test-secret";
+/** These tests never jump back. */
+const opener = { openWindow: async () => {}, openSessionLink: async () => {} };
 const script = path.resolve(__dirname, "forward.mjs");
 const fixture = (name: string) =>
   fs.readFileSync(path.resolve(__dirname, "../test/fixtures/hooks", `${name}.json`), "utf8");
@@ -40,7 +42,7 @@ describe("hook forwarding script", () => {
   let port: number;
 
   beforeEach(async () => {
-    core = createOverlayCore({ secret: SECRET });
+    core = createOverlayCore({ secret: SECRET, opener });
     port = await core.listen(0);
   });
 

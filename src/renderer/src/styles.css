@@ -44,14 +44,19 @@ html {
   overflow: hidden;
 }
 
-/* The whole top of the card is a button that shows or hides the Buddy's Steps. */
+.buddy__top {
+  display: flex;
+}
+
+/* The top of the card, but for the jump back arrow, is a button that shows or hides the Buddy's Steps. */
 .buddy__header {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px 8px 10px;
   border: 0;
   background: none;
   color: inherit;
@@ -64,7 +69,24 @@ html {
   background: rgb(255 255 255 / 0.04);
 }
 
+.buddy__jump {
+  flex: none;
+  width: 30px;
+  border: 0;
+  background: none;
+  color: #a1a1aa;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.buddy__jump:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #f4f4f5;
+}
+
 .buddy__header:focus-visible,
+.buddy__jump:focus-visible,
 .step__line:focus-visible {
   outline: 2px solid var(--buddy-colour);
   outline-offset: -2px;

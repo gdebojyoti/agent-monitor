@@ -583,18 +583,34 @@ function OtherField({ question, text, onType }: { question: string; text: string
 
 function BuddyCard({ buddy, open, onToggle }: { buddy: Buddy; open: boolean; onToggle: () => void }) {
   const { label, colour, state, holds } = buddy;
+  // Nothing to show if it fails: the core logs why, and VS Code is where the user is headed anyway.
+  const jumpBack = () =>
+    window.agentMonitor.jumpBack(buddy.sessionId).catch((error: unknown) => {
+      console.error("Agent Monitor: couldn't jump back to a Session", error);
+    });
   return (
     <li className={`buddy buddy--${state}`} style={{ "--buddy-colour": colour } as React.CSSProperties}>
-      <button type="button" className="buddy__header" aria-expanded={open} onClick={onToggle}>
-        <span className="buddy__initial" aria-hidden="true">
-          {label.folder.slice(0, 1).toUpperCase() || "?"}
-        </span>
-        <span className="buddy__label">
-          <span className="buddy__folder">{label.folder || "Unknown folder"}</span>
-          {label.prompt && <span className="buddy__prompt">{label.prompt}</span>}
-        </span>
-        <span className="buddy__state">{STATE_TEXT[state]}</span>
-      </button>
+      <div className="buddy__top">
+        <button type="button" className="buddy__header" aria-expanded={open} onClick={onToggle}>
+          <span className="buddy__initial" aria-hidden="true">
+            {label.folder.slice(0, 1).toUpperCase() || "?"}
+          </span>
+          <span className="buddy__label">
+            <span className="buddy__folder">{label.folder || "Unknown folder"}</span>
+            {label.prompt && <span className="buddy__prompt">{label.prompt}</span>}
+          </span>
+          <span className="buddy__state">{STATE_TEXT[state]}</span>
+        </button>
+        <button
+          type="button"
+          className="buddy__jump"
+          aria-label={`Jump back to ${label.folder || "this Session"} in VS Code`}
+          title="Jump back to this Session in VS Code"
+          onClick={jumpBack}
+        >
+          ↗
+        </button>
+      </div>
       {holds.map((hold) =>
         hold.kind === "question" ? (
           <QuestionPrompt key={hold.id} hold={hold} />

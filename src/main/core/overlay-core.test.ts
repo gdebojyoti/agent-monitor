@@ -10,6 +10,7 @@ import {
   SECRET_HEADER,
   type DebugEntry,
   type OverlayCore,
+  type VsCodeOpener,
 } from "./overlay-core";
 
 const SECRET = "test-secret";
@@ -22,11 +23,34 @@ function fixture(name: string, overrides: Payload = {}): Payload {
   return { ...raw, ...overrides };
 }
 
+/** What the core asked the opener to do, in order, as "window <cwd>" or "link <url>". */
+let opened: string[];
+/** The opener's calls that fail, after recording that they were asked for. */
+let failingCalls: Set<"window" | "link">;
+/** Settles when the opener's window call finishes. Already settled unless a test holds it back. */
+let windowFinished: Promise<void>;
+
+/** An opener that records what it's asked to do instead of launching VS Code. */
+const opener: VsCodeOpener = {
+  async openWindow(cwd) {
+    opened.push(`window ${cwd}`);
+    await windowFinished;
+    if (failingCalls.has("window")) throw new Error("code exited with 1");
+  },
+  async openSessionLink(url) {
+    opened.push(`link ${url}`);
+    if (failingCalls.has("link")) throw new Error("no handler for the link");
+  },
+};
+
 let core: OverlayCore;
 let baseUrl: string;
 
 beforeEach(async () => {
-  core = createOverlayCore({ secret: SECRET });
+  opened = [];
+  failingCalls = new Set();
+  windowFinished = Promise.resolve();
+  core = createOverlayCore({ secret: SECRET, opener });
   const port = await core.listen(0);
   baseUrl = `http://127.0.0.1:${port}`;
 });
@@ -1261,6 +1285,103 @@ describe("overlay core", () => {
     });
   });
 
+  describe("jump back", () => {
+    const SESSION_ID = "95364cf8-80ba-42fc-84ba-670d5c5be3f3";
+
+    it("brings the Session's VS Code window forward, then opens its tab", async () => {
+      await post(fixture("SessionStart-startup"));
+
+      await core.jumpBack(SESSION_ID);
+
+      expect(opened).toEqual([
+        "window C:\\work\\agent-monitor",
+        `link vscode://anthropic.claude-code/open?session=${SESSION_ID}`,
+      ]);
+    });
+
+    it("opens the tab only once the window has come forward", async () => {
+      await post(fixture("SessionStart-startup"));
+      let finishWindow = () => {};
+      windowFinished = new Promise((resolve) => (finishWindow = resolve));
+
+      const jumped = core.jumpBack(SESSION_ID);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(opened).toEqual(["window C:\\work\\agent-monitor"]);
+
+      finishWindow();
+      await jumped;
+      expect(opened).toHaveLength(2);
+      expect(opened[1]).toMatch(/^link /);
+    });
+
+    it("finishes one jump back before starting the next, so a link can't land in the next Session's window", async () => {
+      const OTHER_ID = "other-session";
+      await post(fixture("SessionStart-startup"));
+      await post(fixture("SessionStart-startup", { session_id: OTHER_ID, cwd: "C:\\work\\other" }));
+      let finishWindow = () => {};
+      windowFinished = new Promise((resolve) => (finishWindow = resolve));
+
+      const first = core.jumpBack(SESSION_ID);
+      const second = core.jumpBack(OTHER_ID);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(opened).toEqual(["window C:\\work\\agent-monitor"]);
+
+      finishWindow();
+      await Promise.all([first, second]);
+      expect(opened).toEqual([
+        "window C:\\work\\agent-monitor",
+        `link vscode://anthropic.claude-code/open?session=${SESSION_ID}`,
+        "window C:\\work\\other",
+        `link vscode://anthropic.claude-code/open?session=${OTHER_ID}`,
+      ]);
+    });
+
+    it("goes on to the next jump back after one fails", async () => {
+      await post(fixture("SessionStart-startup"));
+      failingCalls.add("window");
+
+      await Promise.all([core.jumpBack(SESSION_ID), core.jumpBack(SESSION_ID)]);
+
+      expect(opened).toEqual(["window C:\\work\\agent-monitor", "window C:\\work\\agent-monitor"]);
+    });
+
+    it("still brings the window forward, and fails quietly, when the Session's link fails", async () => {
+      await post(fixture("SessionStart-startup"));
+      failingCalls.add("link");
+
+      await expect(core.jumpBack(SESSION_ID)).resolves.toBeUndefined();
+
+      expect(opened[0]).toBe("window C:\\work\\agent-monitor");
+    });
+
+    it("doesn't open the link when the window can't be brought forward, as it would open in whichever window is in front", async () => {
+      await post(fixture("SessionStart-startup"));
+      failingCalls.add("window");
+
+      await expect(core.jumpBack(SESSION_ID)).resolves.toBeUndefined();
+
+      expect(opened).toEqual(["window C:\\work\\agent-monitor"]);
+    });
+
+    it("does nothing for a Session whose folder isn't known yet, then uses the first one seen", async () => {
+      await post(fixture("UserPromptSubmit", { session_id: SESSION_ID, cwd: undefined }));
+
+      await core.jumpBack(SESSION_ID);
+      expect(opened).toEqual([]);
+
+      await post(fixture("Stop", { session_id: SESSION_ID, cwd: "C:\\work\\other" }));
+      await post(fixture("Stop", { session_id: SESSION_ID, cwd: "C:\\work\\other\\sub" }));
+      await core.jumpBack(SESSION_ID);
+      expect(opened[0]).toBe("window C:\\work\\other");
+    });
+
+    it("does nothing for a Session it doesn't know", async () => {
+      await core.jumpBack("not-a-session");
+
+      expect(opened).toEqual([]);
+    });
+  });
+
   it("answers every reporting-only event with an immediate empty 200", async () => {
     const names = ["SessionStart-startup", "UserPromptSubmit", "Stop", "SessionEnd-other", "PostToolUse-Bash"];
     for (const name of names) {
@@ -1286,7 +1407,7 @@ describe("overlay core", () => {
     });
 
     it("fails to listen on a port that's already in use", async () => {
-      const other = createOverlayCore({ secret: SECRET });
+      const other = createOverlayCore({ secret: SECRET, opener });
 
       await expect(other.listen(Number(new URL(baseUrl).port))).rejects.toThrow(/EADDRINUSE/);
     });
@@ -1351,7 +1472,7 @@ describe("overlay core", () => {
 
     beforeEach(async () => {
       entries = [];
-      debugCore = createOverlayCore({ secret: SECRET, debug: (entry) => entries.push(entry) });
+      debugCore = createOverlayCore({ secret: SECRET, opener, debug: (entry) => entries.push(entry) });
       debugUrl = `http://127.0.0.1:${await debugCore.listen(0)}`;
     });
 

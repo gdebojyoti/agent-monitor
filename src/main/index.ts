@@ -7,6 +7,7 @@ import { PERMISSION_ANSWERS, type PermissionAnswer, type QuestionAnswer } from "
 import { IPC } from "../shared/ipc";
 import { readConfig } from "./config";
 import { createOverlayCore, type DebugEntry, type OverlayCore } from "./core/overlay-core";
+import { vsCodeOpener } from "./vscode-opener";
 
 const WINDOW_WIDTH = 320;
 const SCREEN_MARGIN = 12;
@@ -132,7 +133,7 @@ async function start() {
   if (!result.ok) fail(result.problem);
   const { port, secret, debug } = result.config;
 
-  const core = createOverlayCore({ secret, debug: debug ? printDebugEntry : undefined });
+  const core = createOverlayCore({ secret, opener: vsCodeOpener, debug: debug ? printDebugEntry : undefined });
   try {
     await core.listen(port);
   } catch (error) {
@@ -154,6 +155,9 @@ async function start() {
   ipcMain.handle(IPC.answerQuestion, (_event, holdId: unknown, answers: unknown) =>
     typeof holdId === "number" && isQuestionAnswers(answers) ? core.answerQuestion(holdId, answers) : false,
   );
+  ipcMain.handle(IPC.jumpBack, async (_event, sessionId: unknown) => {
+    if (typeof sessionId === "string") await core.jumpBack(sessionId);
+  });
   ipcMain.handle(IPC.keyboardFocus, (_event, wanted: unknown) => {
     if (typeof wanted === "boolean") setKeyboardFocus(wanted);
   });
