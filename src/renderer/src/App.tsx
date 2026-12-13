@@ -1,6 +1,23 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  PERMISSION_ANSWERS,
+  AllowIcon,
+  CheckMark,
+  ChevronIcon,
+  ClockIcon,
+  DenyIcon,
+  DismissIcon,
+  FailedMark,
+  FolderIcon,
+  JumpBackIcon,
+  PlusIcon,
+  RadioMark,
+  StateIcon,
+  SucceededMark,
+  WarningIcon,
+} from "./icons";
+import {
+  LEFT_OUT_MARK,
+  type Hold,
   type SessionCard,
   type SessionCardSnapshot,
   type PermissionAnswer,
@@ -10,6 +27,7 @@ import {
   type SessionState,
   type Step,
   type StepDetails,
+  type Subagent,
 } from "../../shared/session-card";
 
 const STATE_TEXT: Record<SessionState, string> = {
@@ -61,29 +79,58 @@ function asText(value: unknown): string {
   return typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
 }
 
+/**
+ * A note the core put in place of what it left out, between two LEFT_OUT_MARKs, which only the
+ * core's own notes carry. The words are kept; the line breaks the core put around them are dropped,
+ * written `\n` where the text is inside a value shown as JSON, as the note is shown as a block.
+ * Nothing outside the marks is dropped, so the text shown is the text sent, notes aside.
+ */
+const LEFT_OUT_NOTE = new RegExp(
+  `${LEFT_OUT_MARK}(?:\\n|\\\\n)?([^${LEFT_OUT_MARK}]*?)(?:\\n|\\\\n)?${LEFT_OUT_MARK}`,
+);
+
+/** Text from a Step's details or a prompt's input, with the core's notes of what it left out set apart. */
+function DetailText({ text }: { text: string }) {
+  // Splitting on a pattern with one group leaves the notes at the odd indexes.
+  const parts = text.split(LEFT_OUT_NOTE);
+  return (
+    <pre className="detail-text">
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="detail-text__left-out">
+            {part}
+          </span>
+        ) : (
+          <Fragment key={i}>{part}</Fragment>
+        ),
+      )}
+    </pre>
+  );
+}
+
 /** One of a Step's details. An object is shown field by field, so multi-line output such as stdout reads naturally. */
 function DetailValue({ value }: { value: unknown }) {
-  if (value === null || value === undefined) return <p className="step-details__none">None</p>;
+  if (value === null || value === undefined) return <p className="detail-none">None</p>;
   if (typeof value === "object" && !Array.isArray(value)) {
     const entries = Object.entries(value);
-    if (entries.length === 0) return <p className="step-details__none">None</p>;
+    if (entries.length === 0) return <p className="detail-none">None</p>;
     return (
-      <dl className="step-details__fields">
+      <dl className="detail-fields">
         {entries.map(([key, field]) => (
-          <div key={key}>
+          <div key={key} className="detail-field">
             <dt>{key}</dt>
             <dd>
-              <pre>{asText(field)}</pre>
+              <DetailText text={asText(field)} />
             </dd>
           </div>
         ))}
       </dl>
     );
   }
-  return <pre>{asText(value)}</pre>;
+  return <DetailText text={asText(value)} />;
 }
 
-const DETAILS_FAILED = <p className="step-details step-details__none">Couldn't show these details.</p>;
+const DETAILS_FAILED = <p className="step-details step-details--none">Couldn't show these details.</p>;
 
 /**
  * Keeps a Step whose details can't be drawn (for example, too deeply nested to format) from
@@ -130,14 +177,18 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
 
   if (details === "loading") return null;
   if (details === "failed") return DETAILS_FAILED;
-  if (details === null) return <p className="step-details step-details__none">No longer available.</p>;
-  const resultHeading = step.kind === "subagent-stop" ? "Last message" : step.outcome === "failed" ? "Error" : "Result";
+  if (details === null) return <p className="step-details step-details--none">No longer available.</p>;
+  const failed = step.outcome === "failed";
+  const resultHeading = step.kind === "subagent-stop" ? "Last message" : failed ? "Error" : "Result";
   return (
     <div className="step-details">
       {step.subagent && (
         <section>
           <h3>Subagent</h3>
-          <pre>{`${step.subagent.type || "unknown type"} (${step.subagent.id})`}</pre>
+          {/* In full, with its id, which a Subagent's name alone may not give. As sent: it isn't kept text, so it has no notes. */}
+          <pre className="detail-text">
+            {step.subagent.type ? `${step.subagent.type} (${step.subagent.id})` : step.subagent.id}
+          </pre>
         </section>
       )}
       {(step.kind === "tool" || details.input !== null) && (
@@ -148,7 +199,7 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
       )}
       {(step.kind === "tool" || details.result !== null) && (
         <section>
-          <h3>{resultHeading}</h3>
+          <h3 className={failed ? "step-details__error" : undefined}>{resultHeading}</h3>
           <DetailValue value={details.result} />
         </section>
       )}
@@ -167,37 +218,100 @@ function stepTitle(step: Step): string {
   }
 }
 
+/** A Subagent as the overlay names it: by its type, or by its id if Claude Code didn't give one. */
+const subagentName = (subagent: Subagent) => subagent.type || subagent.id;
+
+/** Who asked for a prompt or question: Claude, or one of its Subagents. */
+const askerName = (hold: Hold) => (hold.subagent ? `Subagent ${subagentName(hold.subagent)}` : "Claude");
+
+/** A Step taken by a Subagent, as opposed to the Session itself. */
+type SubagentStep = Step & { subagent: Subagent };
+
+/**
+ * A Subagent's own tool calls. Its start and finish are things the parent Session did, so they
+ * aren't: they stand at the parent's level, around the Subagent's Steps.
+ */
+const isBySubagent = (step: Step): step is SubagentStep => step.kind === "tool" && step.subagent !== null;
+
+/**
+ * The Session's Steps in order, each unbroken run of one Subagent's tool calls gathered together.
+ * A run right below its own Subagent's start Step is plainly that Subagent's.
+ */
+type StepRun =
+  | { subagentId: null; steps: [Step] }
+  | { subagentId: string; steps: SubagentStep[]; belowItsStart: boolean };
+
+function stepRuns(steps: readonly Step[]): StepRun[] {
+  const runs: StepRun[] = [];
+  for (const step of steps) {
+    const last = runs.at(-1);
+    if (!isBySubagent(step)) runs.push({ subagentId: null, steps: [step] });
+    else if (last?.subagentId === step.subagent.id) last.steps.push(step);
+    else {
+      const above = last?.steps.at(-1);
+      const belowItsStart = above?.kind === "subagent-start" && above.subagent?.id === step.subagent.id;
+      runs.push({ subagentId: step.subagent.id, steps: [step], belowItsStart });
+    }
+  }
+  return runs;
+}
+
+/**
+ * The name to mark a Subagent's Steps with, by its id, when Steps of more than one Subagent are
+ * listed: Subagents running side by side take turns, so a run away from its Subagent's start Step
+ * could be taken for another's. Null when there's only one. Its name, with the start of its id
+ * when another Subagent has the same type.
+ */
+function subagentTags(steps: readonly Step[]): Map<string, string> | null {
+  const subagents = new Map<string, Subagent>();
+  for (const step of steps) if (isBySubagent(step)) subagents.set(step.subagent.id, step.subagent);
+  if (subagents.size < 2) return null;
+  const typeCount = new Map<string, number>();
+  for (const { type } of subagents.values()) typeCount.set(type, (typeCount.get(type) ?? 0) + 1);
+  return new Map(
+    [...subagents.values()].map((subagent) => [
+      subagent.id,
+      subagent.type && typeCount.get(subagent.type)! > 1
+        ? `${subagent.type} ${subagent.id.slice(0, 6)}`
+        : subagentName(subagent),
+    ]),
+  );
+}
+
 function StepRow({
   sessionId,
   step,
+  subagentTag,
   open,
   onToggle,
   onDetailsShown,
 }: {
   sessionId: string;
   step: Step;
+  /** Set when Steps of several Subagents are listed and this one of theirs isn't right below its Subagent's start. */
+  subagentTag: string | undefined;
   open: boolean;
   onToggle: (line: HTMLElement) => void;
   onDetailsShown: () => void;
 }) {
   const failed = step.outcome === "failed";
-  // A Subagent's own tool calls are indented under its start Step. Its start and finish
-  // are things the parent Session did, so they aren't.
-  const bySubagent = step.kind === "tool" && step.subagent !== null;
+  // A Subagent's finish leaves its last message out of the line: it's in the details.
+  const summary = step.kind === "subagent-stop" ? "" : step.summary;
   return (
-    <li className={`step${failed ? " step--failed" : ""}${bySubagent ? " step--by-subagent" : ""}`} data-step-id={step.id}>
+    <li className={`step${failed ? " step--failed" : ""}`} data-step-id={step.id}>
       <button
         type="button"
         className="step__line"
         aria-expanded={open}
         onClick={(e) => onToggle(e.currentTarget)}
-        title={bySubagent ? `By Subagent ${step.subagent!.type || step.subagent!.id}` : undefined}
+        title={isBySubagent(step) ? `By Subagent ${subagentName(step.subagent)}` : undefined}
       >
-        <span className="step__mark" aria-label={failed ? "Failed" : "Succeeded"}>
-          {failed ? "✕" : "✓"}
+        <span className="step__mark" role="img" aria-label={failed ? "Failed" : "Succeeded"}>
+          {failed ? <FailedMark /> : <SucceededMark />}
         </span>
         <span className="step__name">{stepTitle(step)}</span>
-        {step.summary && <span className="step__summary">{step.summary}</span>}
+        {summary && <span className="step__summary">{summary}</span>}
+        {subagentTag && <span className="step__subagent">{subagentTag}</span>}
       </button>
       {open && (
         <StepDetailsBoundary>
@@ -259,38 +373,80 @@ function StepList({ card }: { card: SessionCard }) {
     anchor.current = null;
   };
 
-  if (card.steps.length === 0) return <p className="steps steps--empty">No Steps yet.</p>;
+  const tags = subagentTags(card.steps);
+  const row = (step: Step, tagged = false) => (
+    <StepRow
+      key={step.id}
+      sessionId={card.sessionId}
+      step={step}
+      subagentTag={tagged && isBySubagent(step) ? tags?.get(step.subagent.id) : undefined}
+      open={step.id === openId}
+      onToggle={(line) => toggle(step.id, line)}
+      onDetailsShown={detailsShown}
+    />
+  );
   return (
-    <ol
-      className="steps"
-      ref={ref}
-      aria-label={`Steps of ${card.label.folder || "this Session"}`}
-      onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
-      // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
-      // list doesn't undo it. The window has keyboard focus only while "Other" is typed into, so the wheel and scrollbar are the
-      // only ways to scroll. Clicking a Step also lands here, before its click sets a new anchor.
-      onWheel={() => (anchor.current = null)}
-      onPointerDown={() => (anchor.current = null)}
-    >
-      {card.steps.map((step) => (
-        <StepRow
-          key={step.id}
-          sessionId={card.sessionId}
-          step={step}
-          open={step.id === openId}
-          onToggle={(line) => toggle(step.id, line)}
-          onDetailsShown={detailsShown}
-        />
-      ))}
-    </ol>
+    <section className="steps" aria-label={`Steps of ${card.label.folder || "this Session"}`}>
+      <p className="steps__title">Steps</p>
+      {card.steps.length === 0 ? (
+        <p className="steps__empty">No Steps yet.</p>
+      ) : (
+        <ol
+          className="steps__list"
+          ref={ref}
+          onScroll={(e) => (atBottom.current = isScrolledToBottom(e.currentTarget))}
+          // Scrolling by hand while new details load cancels keeping the clicked line in place, so the
+          // list doesn't undo it. The window has keyboard focus only while "Other" is typed into, so the wheel and scrollbar are the
+          // only ways to scroll. Clicking a Step also lands here, before its click sets a new anchor.
+          onWheel={() => (anchor.current = null)}
+          onPointerDown={() => (anchor.current = null)}
+        >
+          {stepRuns(card.steps).map((run) =>
+            run.subagentId === null ? (
+              row(run.steps[0])
+            ) : (
+              // A Subagent's run of Steps, indented under a line of its own.
+              <li key={`run-${run.steps[0]!.id}`} className="step-run">
+                <ol>{run.steps.map((step) => row(step, !run.belowItsStart))}</ol>
+              </li>
+            ),
+          )}
+        </ol>
+      )}
+    </section>
   );
 }
 
-const ANSWER_TEXT: Record<PermissionAnswer, string> = {
-  allow: "Allow",
-  "always-allow": "Always allow",
-  deny: "Deny",
-};
+/** The current time, updated a few times a second while the component is shown. */
+function useNow(): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** How long a held prompt or question has left before it Falls through to VS Code. */
+function HoldCountdown({ hold }: { hold: Hold }) {
+  const now = useNow();
+  const length = hold.heldUntil - hold.heldSince;
+  // The bar runs down by itself, as a CSS animation started partway through. Its delay is worked
+  // out once: changing it later would move the bar.
+  const [elapsed] = useState(() => Math.min(length, Math.max(0, Date.now() - hold.heldSince)));
+  const secondsLeft = Math.max(0, Math.ceil((hold.heldUntil - now) / 1000));
+  return (
+    <div className="countdown">
+      <div className="countdown__track">
+        <div
+          className="countdown__bar"
+          style={{ animationDuration: `${length}ms`, animationDelay: `-${elapsed}ms` }}
+        />
+      </div>
+      <span className="countdown__text">{secondsLeft} s left</span>
+    </div>
+  );
+}
 
 /**
  * A permission prompt on its Session Card. While it's held, the user can answer it here. Once it has
@@ -309,65 +465,103 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
       },
     );
   };
-  const answers = PERMISSION_ANSWERS.filter((choice) => choice !== "always-allow" || hold.alwaysAllow.length > 0);
-  const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
+  const asker = askerName(hold);
   const tool = hold.toolName || "a tool";
+  const held = hold.status === "held";
 
   return (
     <section className={`hold hold--${hold.status}`} aria-label={`Permission for ${tool}`}>
       <p className="hold__ask">
         {asker} wants to use <strong>{tool}</strong>
       </p>
-      {hold.summary && <p className="hold__summary">{hold.summary}</p>}
+      {hold.summary && (
+        <p className="hold__summary" title={hold.summary}>
+          {hold.summary}
+        </p>
+      )}
       {hold.cwd && (
         <p className="hold__cwd" title={hold.cwd}>
-          in {hold.cwd}
+          <FolderIcon />
+          <span>in {hold.cwd}</span>
         </p>
       )}
       <details className="hold__input">
-        <summary>Input</summary>
+        <summary>
+          Full input
+          <ChevronIcon />
+        </summary>
         <StepDetailsBoundary>
-          <div className="step-details">
+          <div className="hold__input-body">
             <DetailValue value={hold.input} />
           </div>
         </StepDetailsBoundary>
       </details>
       {hold.inputShortened && (
-        <p className="hold__warning">Part of the input isn't shown here. Allow approves all of it: check it in VS Code.</p>
+        // Before every button that approves the call, Always allow included.
+        <HoldNotice icon={<WarningIcon />}>
+          Part of the input isn't shown here. Allowing approves all of it: check it in VS Code.
+        </HoldNotice>
       )}
-      {hold.status === "held" ? (
-        <>
-          <div className="hold__answers">
-            {answers.map((choice) => (
-              <button
-                key={choice}
-                type="button"
-                className={`hold__answer hold__answer--${choice}`}
-                disabled={sending}
-                onClick={() => answer(choice)}
-              >
-                {ANSWER_TEXT[choice]}
-              </button>
+      {held && hold.alwaysAllow.length > 0 && (
+        // A suggested rule can be wider than this one call, so say what Always allow agrees to.
+        <div className="hold__always-allow">
+          <p className="hold__always-allow-title">Always allow would add</p>
+          <ul>
+            {hold.alwaysAllow.map((change, i) => (
+              <li key={i}>
+                <PlusIcon />
+                <span>{change}</span>
+              </li>
             ))}
+          </ul>
+          <button
+            type="button"
+            className="hold__always-allow-button"
+            disabled={sending}
+            onClick={() => answer("always-allow")}
+          >
+            Always allow
+          </button>
+        </div>
+      )}
+      {held ? (
+        <>
+          <HoldCountdown hold={hold} />
+          <div className="hold__answers">
+            <button type="button" className="hold__answer hold__answer--deny" disabled={sending} onClick={() => answer("deny")}>
+              <DenyIcon />
+              Deny
+            </button>
+            <button
+              type="button"
+              className="hold__answer hold__answer--allow"
+              disabled={sending}
+              onClick={() => answer("allow")}
+            >
+              <AllowIcon />
+              Allow
+            </button>
           </div>
-          {hold.alwaysAllow.length > 0 && (
-            // A suggested rule can be wider than this one call, so say what Always allow agrees to.
-            <div className="hold__always-allow">
-              <p>Always allow also:</p>
-              <ul>
-                {hold.alwaysAllow.map((change, i) => (
-                  <li key={i}>{change}</li>
-                ))}
-              </ul>
-            </div>
-          )}
         </>
       ) : (
-        <p className="hold__fallen-through">Answer in VS Code</p>
+        <AnswerInVsCode />
       )}
     </section>
   );
 }
+
+/** A line on a prompt or question that the user must not miss. */
+function HoldNotice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <p className="hold__notice">
+      <span className="hold__notice-icon">{icon}</span>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** Shown once a prompt or question has fallen through, in place of its buttons. */
+const AnswerInVsCode = () => <HoldNotice icon={<ClockIcon />}>Answer in VS Code</HoldNotice>;
 
 /**
  * The text field the overlay last took keyboard focus for, or null. Moving from one "Other" field
@@ -415,16 +609,15 @@ const NO_ANSWER: QuestionAnswer = { options: [], other: "" };
 const hasChoice = (answer: QuestionAnswer) => answer.options.length > 0 || answer.other.trim() !== "";
 
 /**
- * A question on its Session Card. While it's held, the user can answer it here: one click for a lone
- * single-select question, otherwise choices for every question and then Submit. Once it has fallen
- * through, only VS Code can answer it, and it stays until the Session moves on.
+ * A question on its Session Card. While it's held, the user can answer it here: choices for every
+ * question, then Submit. Once it has fallen through, only VS Code can answer it, and it stays until
+ * the Session moves on.
  */
 function QuestionPrompt({ hold }: { hold: QuestionHold }) {
   const [answers, setAnswers] = useState<readonly QuestionAnswer[]>(() => hold.questions.map(() => NO_ANSWER));
   const [sending, setSending] = useState(false);
-  const oneClick = hold.questions.length === 1 && !hold.questions[0]!.multiSelect;
   const complete = answers.every(hasChoice);
-  const asker = hold.subagent ? `Subagent ${hold.subagent.type || hold.subagent.id}` : "Claude";
+  const asker = askerName(hold);
   const held = hold.status === "held";
 
   const send = (final: readonly QuestionAnswer[]) => {
@@ -442,7 +635,6 @@ function QuestionPrompt({ hold }: { hold: QuestionHold }) {
     setAnswers((current) => current.map((answer, i) => (i === index ? change(answer) : answer)));
   const choose = (index: number, label: string) => {
     const question = hold.questions[index]!;
-    if (oneClick) return send([{ options: [label], other: "" }]);
     update(index, (answer) =>
       question.multiSelect
         ? {
@@ -469,27 +661,28 @@ function QuestionPrompt({ hold }: { hold: QuestionHold }) {
     >
       <p className="hold__ask">{asker} asks</p>
       {hold.questions.map((question, index) => (
-        <QuestionField
-          key={index}
-          question={question}
-          answer={answers[index] ?? NO_ANSWER}
-          held={held}
-          disabled={sending}
-          onChoose={(label) => choose(index, label)}
-          onTypeOther={(text) => typeOther(index, text)}
-        />
+        <Fragment key={index}>
+          {/* Not the fieldset's own border: its legend would hide it. */}
+          {index > 0 && <hr className="question__divider" />}
+          <QuestionField
+            question={question}
+            answer={answers[index] ?? NO_ANSWER}
+            held={held}
+            disabled={sending}
+            onChoose={(label) => choose(index, label)}
+            onTypeOther={(text) => typeOther(index, text)}
+          />
+        </Fragment>
       ))}
-      {!held ? (
-        <p className="hold__fallen-through">Answer in VS Code</p>
+      {held ? (
+        <>
+          <HoldCountdown hold={hold} />
+          <button type="submit" className="hold__submit" disabled={sending || !complete}>
+            Submit
+          </button>
+        </>
       ) : (
-        // A lone single-select question is answered by clicking an option, unless Other is used.
-        (!oneClick || hasChoice(answers[0] ?? NO_ANSWER)) && (
-          <div className="hold__answers">
-            <button type="submit" className="hold__answer hold__answer--allow" disabled={sending || !complete}>
-              Submit
-            </button>
-          </div>
-        )
+        <AnswerInVsCode />
       )}
     </form>
   );
@@ -511,10 +704,17 @@ function QuestionField({
   onChoose: (label: string) => void;
   onTypeOther: (text: string) => void;
 }) {
+  // The tag and the hint sit on their own line, above the question.
+  const tagLine = (question.header || question.multiSelect) && (
+    <span className="question__tags">
+      {question.header && <span className="question__header">{question.header}</span>}
+      {question.multiSelect && <span className="question__hint">Choose any</span>}
+    </span>
+  );
   const legend = (
     <legend className="question__text">
-      {question.header && <span className="question__header">{question.header}</span>}
-      {question.question}
+      {tagLine}
+      <span className="question__question">{question.question}</span>
     </legend>
   );
   if (!held) {
@@ -533,11 +733,14 @@ function QuestionField({
       </fieldset>
     );
   }
+  // Multi-select options with nothing to say beyond their label fit side by side, as chips.
+  const chips = question.multiSelect && question.options.every((option) => !option.description);
   return (
-    <fieldset className="question__field" disabled={disabled}>
+    // The fieldset is named by its legend. A single-select question's is the radio group, so the
+    // question isn't read out a second time for a group of its own.
+    <fieldset className="question__field" disabled={disabled} role={question.multiSelect ? undefined : "radiogroup"}>
       {legend}
-      {question.multiSelect && <p className="question__hint">Choose any</p>}
-      <div className="question__options">
+      <div className={`question__options${chips ? " question__options--chips" : ""}`}>
         {question.options.map((option) => {
           const chosen = answer.options.includes(option.label);
           return (
@@ -545,16 +748,17 @@ function QuestionField({
               key={option.label}
               type="button"
               className={`question__option${chosen ? " question__option--chosen" : ""}`}
-              aria-pressed={chosen}
+              role={question.multiSelect ? "checkbox" : "radio"}
+              aria-checked={chosen}
               onClick={() => onChoose(option.label)}
             >
-              {question.multiSelect && (
-                <span className="question__tick" aria-hidden="true">
-                  {chosen ? "☑" : "☐"}
-                </span>
-              )}
-              <span className="question__label">{option.label}</span>
-              {option.description && <span className="question__description">{option.description}</span>}
+              <span className="question__mark">
+                {question.multiSelect ? <CheckMark chosen={chosen} /> : <RadioMark chosen={chosen} />}
+              </span>
+              <span className="question__option-text">
+                <span className="question__label">{option.label}</span>
+                {option.description && <span className="question__description">{option.description}</span>}
+              </span>
             </button>
           );
         })}
@@ -581,6 +785,31 @@ function OtherField({ question, text, onType }: { question: string; text: string
   );
 }
 
+/** The @keyframes in styles.css that glows a Session Card as it turns Idle. */
+const IDLE_GLOW_ANIMATION = "idle-glow";
+
+/**
+ * Whether the Session Card has just turned Idle, for its glow. Only a change seen while the
+ * overlay is open counts: a Session Card that is Idle when it first appears doesn't glow. It stops
+ * once the glow has run. With Windows' animation effects off, the glow never runs, so it stays
+ * until the state changes again, with nothing to show.
+ */
+function useJustBecameIdle(state: SessionState) {
+  const previous = useRef(state);
+  const [active, setActive] = useState(false);
+  useLayoutEffect(() => {
+    if (state !== previous.current) setActive(state === "idle");
+    previous.current = state;
+  }, [state]);
+  return {
+    active,
+    onAnimationEnd: (e: React.AnimationEvent) => {
+      // The glow is on the Session Card's ::after layer, whose animations fire on the card itself.
+      if (e.target === e.currentTarget && e.animationName === IDLE_GLOW_ANIMATION) setActive(false);
+    },
+  };
+}
+
 function SessionCardView({
   card,
   open,
@@ -599,42 +828,64 @@ function SessionCardView({
       console.error("Agent Monitor: couldn't jump back to a Session", error);
     });
   const sessionName = label.folder || "this Session";
+  // Glows while the overlay can still answer one of its prompts, and goes steady once all have fallen through.
+  const holding = holds.some((hold) => hold.status === "held");
+  const justIdle = useJustBecameIdle(state);
+  const classes = [
+    "session-card",
+    `session-card--${state}`,
+    holding && "session-card--holding",
+    justIdle.active && "session-card--just-idle",
+  ].filter(Boolean);
   return (
-    <li className={`session-card session-card--${state}`} style={{ "--session-card-colour": colour } as React.CSSProperties}>
+    <li
+      className={classes.join(" ")}
+      style={{ "--session-card-colour": colour } as React.CSSProperties}
+      onAnimationEnd={justIdle.onAnimationEnd}
+    >
       <div className="session-card__top">
         <button type="button" className="session-card__header" aria-expanded={open} onClick={onToggle}>
           <span className="session-card__initial" aria-hidden="true">
             {label.folder.slice(0, 1).toUpperCase() || "?"}
           </span>
-          <span className="session-card__label">
-            <span className="session-card__folder">{label.folder || "Unknown folder"}</span>
-            {label.prompt && <span className="session-card__prompt">{label.prompt}</span>}
+          <span className="session-card__folder" title={label.folder}>
+            {label.folder || "Unknown folder"}
           </span>
-          <span className="session-card__state">{STATE_TEXT[state]}</span>
+          <span className="session-card__state">
+            <StateIcon state={state} />
+            {STATE_TEXT[state]}
+          </span>
+          {label.prompt && (
+            <span className="session-card__prompt" title={label.prompt}>
+              {label.prompt}
+            </span>
+          )}
         </button>
-        <button
-          type="button"
-          className="session-card__jump"
-          aria-label={`Jump back to ${sessionName} in VS Code`}
-          title="Jump back to this Session in VS Code"
-          onClick={jumpBack}
-        >
-          ↗
-        </button>
-        {/* Offered in every state: a Session whose VS Code was killed never ends, and stays Working or Needs you. */}
-        <button
-          type="button"
-          className="session-card__dismiss"
-          aria-label={`Dismiss ${sessionName}`}
-          title={
-            state === "ended"
-              ? "Dismiss. The Session has ended, so its Steps are forgotten."
-              : "Dismiss. It comes back if the Session does anything new."
-          }
-          onClick={onDismiss}
-        >
-          ×
-        </button>
+        <div className="session-card__actions">
+          <button
+            type="button"
+            className="session-card__action"
+            aria-label={`Jump back to ${sessionName} in VS Code`}
+            title="Jump back to this Session in VS Code"
+            onClick={jumpBack}
+          >
+            <JumpBackIcon />
+          </button>
+          {/* Offered in every state: a Session whose VS Code was killed never ends, and stays Working or Needs you. */}
+          <button
+            type="button"
+            className="session-card__action"
+            aria-label={`Dismiss ${sessionName}`}
+            title={
+              state === "ended"
+                ? "Dismiss. The Session has ended, so its Steps are forgotten."
+                : "Dismiss. It comes back if the Session does anything new."
+            }
+            onClick={onDismiss}
+          >
+            <DismissIcon />
+          </button>
+        </div>
       </div>
       {holds.map((hold) =>
         hold.kind === "question" ? (

@@ -47,8 +47,20 @@ export interface Step {
 }
 
 /**
- * A Step's input and result, which the snapshot leaves out to stay small. Text longer than 10,000
- * characters keeps its first and last 5,000, and nesting deeper than 100 levels is cut off.
+ * Marks the start and end of each note the core puts in place of what it left out of a Step's
+ * details or a prompt's input, such as "… 4,212 characters not shown …". The overlay sets apart
+ * only what's between two of these, never text that merely reads like a note. A private-use
+ * character, which the core replaces wherever it comes in text it's sent, so no tool's input or
+ * result can pass for a note.
+ */
+export const LEFT_OUT_MARK = "";
+
+/** What the core puts in place of a mark that came in text it was sent. */
+export const LEFT_OUT_MARK_STAND_IN = "�";
+
+/**
+ * A Step's input and result, which the snapshot leaves out to stay small. Text longer than 1,000
+ * characters keeps its first and last 500, and nesting deeper than 100 levels is cut off.
  */
 export interface StepDetails {
   /** The tool's input as Claude Code sent it, or null for a Subagent Step. */
@@ -57,15 +69,26 @@ export interface StepDetails {
   result: unknown;
 }
 
-/**
- * A permission prompt waiting on the user. While it's "held", the overlay keeps the Session's
- * PermissionRequest open and can answer it. Once the Hold expires it has "fallen-through": only
- * VS Code can answer it, and it stays until the Session moves on.
- */
-export interface PermissionHold {
-  kind: "permission";
-  /** Unique across all Session Cards. Names the Hold when answering it. */
+/** What every Hold has, whether it's a permission prompt or a question. */
+interface HoldBase {
+  /** Unique across all Session Cards, permission prompts and questions alike. Names the Hold when answering it. */
   id: number;
+  /**
+   * While it's "held", the overlay keeps the Session's PermissionRequest open and can answer it.
+   * Once the Hold expires it has "fallen-through": only VS Code can answer it, and it stays until
+   * the Session moves on.
+   */
+  status: "held" | "fallen-through";
+  /** When the Hold started and when it Falls through if not answered, in milliseconds since the epoch. */
+  heldSince: number;
+  heldUntil: number;
+  /** The Subagent that asked, or null if the Session asked itself. */
+  subagent: Subagent | null;
+}
+
+/** A permission prompt waiting on the user. */
+export interface PermissionHold extends HoldBase {
+  kind: "permission";
   toolName: string;
   /** One line that suits the tool, as for a Step. */
   summary: string;
@@ -81,9 +104,6 @@ export interface PermissionHold {
    * suggestions, and then Always allow isn't offered.
    */
   alwaysAllow: readonly string[];
-  status: "held" | "fallen-through";
-  /** The Subagent that asked, or null if the Session asked itself. */
-  subagent: Subagent | null;
 }
 
 export interface QuestionOption {
@@ -107,15 +127,10 @@ export interface Question {
  * A question waiting on the user (AskUserQuestion). It comes as a PermissionRequest, so it's Held
  * and falls through as a permission prompt does, and VS Code shows it at the same time.
  */
-export interface QuestionHold {
+export interface QuestionHold extends HoldBase {
   kind: "question";
-  /** Unique across all Session Cards, permission prompts included. Names the Hold when answering it. */
-  id: number;
   /** All the questions of the call, answered together. */
   questions: readonly Question[];
-  status: "held" | "fallen-through";
-  /** The Subagent that asked, or null if the Session asked itself. */
-  subagent: Subagent | null;
 }
 
 /** A permission prompt or question waiting on the user. */

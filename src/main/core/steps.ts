@@ -1,6 +1,6 @@
 // The Step recorder: turns hook events into a Session Card's Steps and keeps their input and result,
 // with long text shortened to its start and end.
-import type { Step, StepDetails, Subagent } from "../../shared/session-card";
+import { LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN, type Step, type StepDetails, type Subagent } from "../../shared/session-card";
 
 /** Each Session Card keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
 export const MAX_STEPS_PER_SESSION_CARD = 200;
@@ -102,7 +102,7 @@ function describeStep(
         },
         details: {
           input: payload.tool_input ?? null,
-          result: (failed ? payload.error : payload.tool_response) ?? null,
+          result: (failed ? payload.error : withoutWholeFiles(name, payload.tool_response)) ?? null,
         },
       };
     }
@@ -125,6 +125,26 @@ function describeStep(
     default:
       return null;
   }
+}
+
+/**
+ * The fields of a file-editing tool's result that repeat a whole file: `originalFile`, the file
+ * before the change, and for Write, `content`, the file it wrote, which is in its input already.
+ */
+const WHOLE_FILE_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Edit", ["originalFile"]],
+  ["MultiEdit", ["originalFile"]],
+  ["Write", ["originalFile", "content"]],
+]);
+
+/**
+ * A tool's result, without the copies of whole files that file-editing tools send back. Nobody
+ * reads a whole file in a Step's details, and the change itself is in the rest.
+ */
+function withoutWholeFiles(toolName: string, response: unknown): unknown {
+  const fields = WHOLE_FILE_FIELDS.get(toolName);
+  if (!fields || !isRecord(response)) return response;
+  return Object.fromEntries(Object.entries(response).filter(([key]) => !fields.includes(key)));
 }
 
 /** The input field each tool's summary comes from. Other tools use the first text in their input. */
@@ -196,33 +216,68 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Text in a Step's details longer than twice this keeps only this much of its start and of its end.
  * The overlay is for a quick look: the start shows what a command or file begins with, the end
- * shows how output finished (test summaries, the final error). The whole text is in VS Code.
+ * shows how output finished (test summaries, the final error). A few boxfuls at most: nobody reads
+ * thousands of characters there. The whole text is in VS Code.
  */
-const DETAIL_TEXT_KEPT_EACH_END = 5000;
+const DETAIL_TEXT_KEPT_EACH_END = 500;
 
 /** Values nested deeper than this in a Step's details are replaced, so walking them stays bounded. */
 const MAX_DETAIL_DEPTH = 100;
 
-const TOO_DEEP = "… nested too deeply to show …";
+/** A note of what was left out, marked so the overlay can set it apart (see LEFT_OUT_MARK). */
+const leftOutNote = (words: string) => `${LEFT_OUT_MARK}${words}${LEFT_OUT_MARK}`;
+
+const TOO_DEEP = leftOutNote("… nested too deeply to show …");
 
 /** What the core keeps of a Step's details: long text shortened, very deep nesting cut off. */
 function keptDetails({ input, result }: StepDetails): StepDetails {
   return { input: keptValue(input, 0), result: keptValue(result, 0) };
 }
 
-/** A value as the core keeps it for showing: long text shortened, very deep nesting cut off. */
+/**
+ * A value as the core keeps it for showing: long text shortened, very deep nesting cut off, and
+ * any LEFT_OUT_MARK in its text or keys replaced, so only the core's own notes carry one.
+ */
 export function keptValue(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return keptText(value);
+  if (typeof value === "string") return keptText(withoutMarks(value));
   if (typeof value !== "object" || value === null) return value;
   if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;
   if (Array.isArray(value)) return value.map((item) => keptValue(item, depth + 1));
+  const entries = Object.entries(value);
+  const keys = keysWithoutMarks(entries.map(([key]) => key));
   // Object.fromEntries defines own properties, so a "__proto__" key from JSON stays a plain key.
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, keptValue(item, depth + 1)]));
+  return Object.fromEntries(entries.map(([, item], i) => [keys[i]!, keptValue(item, depth + 1)]));
+}
+
+const withoutMarks = (text: string) => text.replaceAll(LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN);
+
+/**
+ * An object's keys with any LEFT_OUT_MARK replaced, still all different, so no field is lost. Keys
+ * with no mark keep their names. A key that would then match another gets a number, 2 and up. The
+ * next number to try is kept for each name, so even thousands of keys that come out alike, as a
+ * tool's result could send on purpose, are numbered in one pass: the core runs in Electron's main
+ * process, where a slow loop would hold up every Session.
+ */
+function keysWithoutMarks(keys: readonly string[]): string[] {
+  const taken = new Set(keys);
+  const nextNumber = new Map<string, number>();
+  return keys.map((key) => {
+    if (!key.includes(LEFT_OUT_MARK)) return key;
+    const name = withoutMarks(key);
+    let renamed = name;
+    if (taken.has(renamed)) {
+      let number = nextNumber.get(name) ?? 2;
+      while (taken.has((renamed = `${name}${number}`))) number++;
+      nextNumber.set(name, number + 1);
+    }
+    taken.add(renamed);
+    return renamed;
+  });
 }
 
 /**
  * `text` unchanged if it's short, otherwise its start and end with a note of what was left out
- * between. Each cut falls at a line break if one is near, so lines stay whole.
+ * between, on a line of its own. Each cut falls at a line break if one is near, so lines stay whole.
  */
 function keptText(text: string): string {
   const keep = DETAIL_TEXT_KEPT_EACH_END;
@@ -238,7 +293,8 @@ function keptText(text: string): string {
   if (tailStart === tailFrom && isLowSurrogate(text.charCodeAt(tailStart))) tailStart++;
 
   const omitted = (tailStart - headEnd).toLocaleString("en-US");
-  return `${text.slice(0, headEnd)}\n… ${omitted} characters not shown …\n${text.slice(tailStart)}`;
+  // The line breaks around the words are the note's own, inside its marks.
+  return `${text.slice(0, headEnd)}${leftOutNote(`\n… ${omitted} characters not shown …\n`)}${text.slice(tailStart)}`;
 }
 
 function isHighSurrogate(code: number): boolean {
