@@ -252,15 +252,24 @@ export function keptValue(value: unknown, depth = 0): unknown {
 const withoutMarks = (text: string) => text.replaceAll(LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN);
 
 /**
- * An object's keys with any LEFT_OUT_MARK replaced, still all different, so no field is lost: a
- * key that would then match another of the object's keys gets more stand-ins until it doesn't.
+ * An object's keys with any LEFT_OUT_MARK replaced, still all different, so no field is lost. Keys
+ * with no mark keep their names. A key that would then match another gets a number, 2 and up. The
+ * next number to try is kept for each name, so even thousands of keys that come out alike, as a
+ * tool's result could send on purpose, are numbered in one pass: the core runs in Electron's main
+ * process, where a slow loop would hold up every Session.
  */
 function keysWithoutMarks(keys: readonly string[]): string[] {
   const taken = new Set(keys);
+  const nextNumber = new Map<string, number>();
   return keys.map((key) => {
     if (!key.includes(LEFT_OUT_MARK)) return key;
-    let renamed = withoutMarks(key);
-    while (taken.has(renamed)) renamed += LEFT_OUT_MARK_STAND_IN;
+    const name = withoutMarks(key);
+    let renamed = name;
+    if (taken.has(renamed)) {
+      let number = nextNumber.get(name) ?? 2;
+      while (taken.has((renamed = `${name}${number}`))) number++;
+      nextNumber.set(name, number + 1);
+    }
     taken.add(renamed);
     return renamed;
   });

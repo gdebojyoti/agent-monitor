@@ -568,6 +568,27 @@ describe("overlay core", () => {
         expect(result).toMatchObject({ [`key${S}`]: "second", [`key${S}${S}`]: "fourth" });
       });
 
+      it("numbers thousands of keys that come out alike in one pass, keeping every field", async () => {
+        // Every 12-character run of marks and stand-ins: 4,096 keys that all come out as "key" + 12 stand-ins.
+        const S = LEFT_OUT_MARK_STAND_IN;
+        const keys = Array.from({ length: 4096 }, (_, i) =>
+          "key" + Array.from({ length: 12 }, (_, bit) => ((i >> bit) & 1 ? M : S)).join(""),
+        );
+        const response = Object.fromEntries(keys.map((key, i) => [key, i]));
+
+        const started = performance.now();
+        const { result } = await detailsOf({ tool_response: response });
+        const took = performance.now() - started;
+
+        const kept = result as Record<string, number>;
+        expect(Object.values(kept).sort((a, b) => a - b)).toEqual(keys.map((_, i) => i));
+        // The one key with no mark keeps its name; the rest are numbered, not lengthened.
+        expect(kept[`key${S.repeat(12)}`]).toBe(0);
+        expect(Math.max(...Object.keys(kept).map((key) => key.length))).toBeLessThanOrEqual("key".length + 12 + 4);
+        // Lengthening each key until it was free took about 25 seconds for these.
+        expect(took).toBeLessThan(2000);
+      });
+
       it("keeps text of 1,000 characters or fewer whole", async () => {
         const text = "x".repeat(1000);
         const { result } = await detailsOf({ tool_response: { stdout: text, stderr: "" } });
