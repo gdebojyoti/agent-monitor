@@ -147,6 +147,6 @@ export interface SessionCard {
 
 /**
  * Session Cards that need the user first, then the rest, each group in the order their Sessions were
- * first seen.
+ * first seen. Dismissed Session Cards are left out.
  */
 export type SessionCardSnapshot = readonly SessionCard[];

@@ -69,6 +69,12 @@ const STATE_WHEN_FIRST_SEEN_MIDWAY: SessionState = "working";
  */
 const FRESH_SESSION_SOURCES = new Set(["startup", "clear"]);
 
+/**
+ * SessionEnd reasons that remove the Session Card, because a new Session replaces the one that
+ * ended (/clear, or resuming another conversation). Other Ended Session Cards stay until Dismissed.
+ */
+const REPLACED_SESSION_REASONS = new Set(["clear", "resume"]);
+
 /** A permission prompt or question the core is Holding, or that has fallen through to VS Code. */
 interface HoldRecord {
   hold: Hold;
@@ -97,6 +103,8 @@ interface SessionRecord {
   /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been, by id. */
   runningSubagents: Map<string, Subagent>;
   steps: StepLog;
+  /** Whether the user has Dismissed the Session Card. It's left out of the snapshot until the Session's next event. */
+  dismissed: boolean;
 }
 
 /** One accepted event, for diagnosing what Claude Code sends and in which order. */
@@ -108,8 +116,11 @@ export interface DebugEntry {
   /** SessionEnd's `reason`. */
   reason?: string;
   agentId?: string;
-  /** The Session Card's state after the event, or "ignored" if it changed nothing. */
-  outcome: SessionState | "ignored";
+  /**
+   * The Session Card's state after the event, "removed" if the event removed it, or "ignored" if it
+   * changed nothing.
+   */
+  outcome: SessionState | "removed" | "ignored";
 }
 
 /** Brings a Session back up in VS Code. Injected, so tests never launch VS Code. */
@@ -151,6 +162,12 @@ export interface OverlayCore {
    * isn't a question still held, or the answers don't fit its questions.
    */
   answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): boolean;
+  /**
+   * Dismisses a Session Card: it's left out of the snapshot until its Session's next event. An Ended
+   * Session's Card is forgotten, Steps and all. Returns false, changing nothing, for a Session it
+   * doesn't know.
+   */
+  dismiss(sessionId: string): boolean;
   /**
    * Jumps back to a Session in VS Code: brings its folder's window forward, then opens its tab.
    * Jump backs asked for while one is running wait their turn. Never rejects.
@@ -245,7 +262,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
   let holdsMade = 0;
 
   /**
-   * Applies an event to its Session's Card. Returns the Session Card's state after it, or "ignored", and
+   * Applies an event to its Session's Card. Returns the Session Card's state after it, "removed" or "ignored", and
    * the Hold the event started, if it Holds. That Hold's request is answered when the Hold ends;
    * any other gets an immediate empty 200.
    */
@@ -280,9 +297,12 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
           event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
         runningSubagents: new Map(),
         steps: createStepLog(),
+        dismissed: false,
       };
       sessions.set(sessionId, session);
     }
+    // Anything new the Session does brings its Dismissed Session Card back, so no activity is missed.
+    session.dismissed = false;
     // Later events can come from a folder Claude moved into, which may have no window of its own.
     if (!session.cwd && typeof payload.cwd === "string") session.cwd = payload.cwd;
     const subagent: Subagent | null = subagentId
@@ -323,6 +343,11 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     // moves on.
     if (event === "UserPromptSubmit" || event === "SessionEnd") {
       for (const record of session.holds) endHold(record, NO_DECISION);
+    }
+    if (event === "SessionEnd" && typeof payload.reason === "string" && REPLACED_SESSION_REASONS.has(payload.reason)) {
+      sessions.delete(sessionId);
+      publish();
+      return { outcome: "removed", hold: null };
     }
 
     // A question (AskUserQuestion) comes as a PermissionRequest too, and VS Code shows it at the
@@ -450,6 +475,17 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     return true;
   }
 
+  function dismiss(sessionId: string): boolean {
+    const session = sessions.get(sessionId);
+    if (!session) return false;
+    // An Ended Session does nothing new unless its conversation is resumed, which reuses its session ID.
+    // That shows as a new Session Card, as it does after /clear, so the old one's Steps can go.
+    if (session.card.state === "ended") sessions.delete(sessionId);
+    else session.dismissed = true;
+    publish();
+    return true;
+  }
+
   /** Settles when the last jump back asked for has finished. */
   let jumpsDone: Promise<void> = Promise.resolve();
 
@@ -494,7 +530,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
   }
 
   function publish() {
-    const cards = [...sessions.values()].map((s) => s.card);
+    const cards = [...sessions.values()].filter((s) => !s.dismissed).map((s) => s.card);
     // Session Cards that need the user go first. The sort is stable, so each group keeps its order.
     cards.sort((a, b) => Number(b.state === "needs-you") - Number(a.state === "needs-you"));
     snapshot = Object.freeze(cards);
@@ -582,6 +618,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     },
     answerPermission,
     answerQuestion,
+    dismiss,
     jumpBack,
     subscribe(listener) {
       listeners.add(listener);

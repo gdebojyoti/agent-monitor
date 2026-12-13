@@ -12,6 +12,8 @@ export const IPC = {
   answerPermission: "holds:answer-permission",
   /** renderer → main (invoke): the user's answers to a held question. */
   answerQuestion: "holds:answer-question",
+  /** renderer → main (invoke): Dismiss a Session Card. */
+  dismiss: "sessions:dismiss",
   /** renderer → main (invoke): jump back to a Session in VS Code. */
   jumpBack: "sessions:jump-back",
   /**
@@ -34,6 +36,8 @@ export interface AgentMonitorApi {
   answerPermission(holdId: number, answer: PermissionAnswer): Promise<boolean>;
   /** Answers a held question, one answer per question in order. False if it can't be answered any more. */
   answerQuestion(holdId: number, answers: readonly QuestionAnswer[]): Promise<boolean>;
+  /** Hides a Session Card until its Session does anything new. False if the Session isn't known. */
+  dismiss(sessionId: string): Promise<boolean>;
   /** Brings the Session's VS Code window forward and opens its tab. Resolves once done, whether or not it worked. */
   jumpBack(sessionId: string): Promise<void>;
   /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
