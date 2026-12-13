@@ -23,7 +23,7 @@ describe("readSettings", () => {
   });
 
   it("reads a file saved with a byte order mark, as Windows PowerShell saves it", () => {
-    writeFileSync(file, '﻿{ "hotkey": "Ctrl+Shift+F9" }');
+    writeFileSync(file, '\uFEFF{ "hotkey": "Ctrl+Shift+F9" }');
     expect(readSettings(file)).toEqual({ ok: true, settings: { hotkey: "Ctrl+Shift+F9" } });
   });
 

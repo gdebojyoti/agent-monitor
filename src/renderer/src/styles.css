@@ -81,7 +81,7 @@ html {
  * Shown when there are no Session Cards, so the overlay is still there to see (and the hotkey
  * visibly shows and hides it). Clicks on it go to the window underneath.
  */
-.idle-pill {
+.no-sessions-pill {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -96,7 +96,7 @@ html {
   line-height: 14px;
 }
 
-.idle-pill__dot {
+.no-sessions-pill__dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;

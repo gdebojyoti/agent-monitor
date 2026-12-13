@@ -1,5 +1,6 @@
-// The overlay's settings, read from the environment. The same AGENT_MONITOR_SECRET
-// must be visible to VS Code, so the hooks can send it (see README).
+// The overlay's environment variables. The same AGENT_MONITOR_SECRET
+// must be visible to VS Code, so the hooks can send it (see README). The
+// settings only the overlay needs are in its settings file (settings.ts).
 
 export const DEFAULT_PORT = 47820;
 

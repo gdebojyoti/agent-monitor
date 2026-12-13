@@ -21,6 +21,7 @@ const api: AgentMonitorApi = {
   jumpBack: (sessionId) => ipcRenderer.invoke(IPC.jumpBack, sessionId) as Promise<void>,
   setKeyboardFocus: (wanted) => ipcRenderer.invoke(IPC.keyboardFocus, wanted) as Promise<void>,
   setPointerOverContent: (over) => ipcRenderer.send(IPC.pointerOverContent, over),
+  getPointerPosition: () => ipcRenderer.invoke(IPC.pointerPosition) as Promise<{ x: number; y: number } | null>,
   setContentHeight: (height) => ipcRenderer.send(IPC.contentHeight, height),
 };
 

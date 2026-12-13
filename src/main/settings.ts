@@ -2,7 +2,7 @@
 // environment variables instead, read by config.ts, since the hooks can't see this file.
 import { readFileSync } from "node:fs";
 
-export const DEFAULT_HOTKEY = "Ctrl+Alt+A";
+const DEFAULT_HOTKEY = "Ctrl+Alt+A";
 
 export interface OverlaySettings {
   /** The global hotkey that shows and hides the overlay, as an Electron accelerator. */
@@ -23,7 +23,7 @@ export function readSettings(file: string): SettingsResult {
   let parsed: unknown;
   try {
     // Windows PowerShell 5.1 and some editors start the file with a byte order mark.
-    parsed = JSON.parse(text.replace(/^﻿/, ""));
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     return { ok: false, problem: `${file} isn't valid JSON: ${(error as Error).message}` };
   }

@@ -80,7 +80,6 @@ function useReportContentHeight() {
  * through until this tells it the pointer is over a Session Card or the scrollbar.
  */
 function usePassClicksThrough(cards: SessionCardSnapshot) {
-  const pointer = useRef<{ x: number; y: number } | null>(null);
   const over = useRef(false);
   const check = (target: Element | null, x: number) => {
     // The page's scrollbar is to the right of clientWidth, when the content is taller than the screen.
@@ -89,26 +88,35 @@ function usePassClicksThrough(cards: SessionCardSnapshot) {
     over.current = next;
     window.agentMonitor.setPointerOverContent(next);
   };
+  /**
+   * A Session Card can appear or go from under a pointer that isn't moving, sending no mouse
+   * moves, so this asks where the pointer is. Outside the window, nothing here takes clicks.
+   */
+  const checkStillPointer = () => {
+    window.agentMonitor.getPointerPosition().then(
+      (pointer) => {
+        if (!pointer) return;
+        const inside = pointer.x >= 0 && pointer.y >= 0 && pointer.x < innerWidth && pointer.y < innerHeight;
+        if (inside) check(document.elementFromPoint(pointer.x, pointer.y), pointer.x);
+        else check(null, -1);
+      },
+      (error: unknown) => console.error("Agent Monitor: couldn't find the pointer", error),
+    );
+  };
   useEffect(() => {
     const onMove = (event: MouseEvent) => {
-      pointer.current = { x: event.clientX, y: event.clientY };
       // With a button held (dragging the scrollbar, say), the drag carries on wherever it goes.
       if (event.buttons === 0) check(event.target as Element, event.clientX);
     };
-    const onLeave = () => {
-      pointer.current = null;
-    };
     document.addEventListener("mousemove", onMove);
-    document.documentElement.addEventListener("mouseleave", onLeave);
+    // The window grows and shrinks with its content after the Session Cards change.
+    window.addEventListener("resize", checkStillPointer);
     return () => {
       document.removeEventListener("mousemove", onMove);
-      document.documentElement.removeEventListener("mouseleave", onLeave);
+      window.removeEventListener("resize", checkStillPointer);
     };
   }, []);
-  // A Session Card can appear or go from under a pointer that isn't moving.
-  useEffect(() => {
-    if (pointer.current) check(document.elementFromPoint(pointer.current.x, pointer.current.y), pointer.current.x);
-  }, [cards]);
+  useEffect(checkStillPointer, [cards]);
 }
 
 /** A value from a Step's details, as text: strings as they are, anything else as indented JSON. */
@@ -962,8 +970,8 @@ export function App() {
   return (
     <div className="overlay" ref={ref}>
       {cards.length === 0 ? (
-        <div className="idle-pill" role="status">
-          <span className="idle-pill__dot" aria-hidden="true" />
+        <div className="no-sessions-pill" role="status">
+          <span className="no-sessions-pill__dot" aria-hidden="true" />
           No Sessions
         </div>
       ) : (

@@ -19,7 +19,7 @@ let overlay: BrowserWindow | null = null;
 let contentHeight = 1;
 /** Whether the user wants the overlay shown: false once they hide it with the hotkey or the tray icon. */
 let shown = true;
-// Kept here so the tray icon isn't garbage-collected away.
+/** Kept here so the tray icon isn't garbage-collected away. */
 let tray: Tray | null = null;
 
 function fail(message: string): never {
@@ -138,6 +138,8 @@ function setShown(wanted: boolean) {
   updateTrayMenu();
 }
 
+const toggleShown = () => setShown(!shown);
+
 function updateTrayMenu() {
   tray?.setContextMenu(
     Menu.buildFromTemplate([
@@ -157,7 +159,7 @@ function createTray(hotkey: string | null) {
   tray = new Tray(icon);
   tray.setToolTip(hotkey ? `Agent Monitor: ${hotkey} shows and hides it` : "Agent Monitor");
   // A left click shows or hides the overlay too; a right click opens the menu.
-  tray.on("click", () => setShown(!shown));
+  tray.on("click", toggleShown);
   updateTrayMenu();
 }
 
@@ -168,7 +170,7 @@ function createTray(hotkey: string | null) {
 function registerHotkey(hotkey: string, settingsFile: string): boolean {
   let registered = false;
   try {
-    registered = globalShortcut.register(hotkey, () => setShown(!shown));
+    registered = globalShortcut.register(hotkey, toggleShown);
   } catch {
     // Electron throws on a key combination it can't read.
   }
@@ -240,6 +242,12 @@ async function start() {
   });
   ipcMain.on(IPC.pointerOverContent, (_event, over: unknown) => {
     if (typeof over === "boolean") overlay?.setIgnoreMouseEvents(!over, { forward: true });
+  });
+  ipcMain.handle(IPC.pointerPosition, () => {
+    if (!overlay) return null;
+    const pointer = screen.getCursorScreenPoint();
+    const content = overlay.getContentBounds();
+    return { x: pointer.x - content.x, y: pointer.y - content.y };
   });
   ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
     if (typeof height !== "number" || !Number.isFinite(height)) return;

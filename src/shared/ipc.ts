@@ -26,6 +26,8 @@ export const IPC = {
    * takes the click; false when it's over a transparent part, so the click goes to the window underneath.
    */
   pointerOverContent: "overlay:pointer-over-content",
+  /** renderer → main (invoke): where the pointer is, in the page's coordinates, even if it isn't moving. */
+  pointerPosition: "overlay:pointer-position",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
 } as const;
@@ -49,5 +51,7 @@ export interface AgentMonitorApi {
   setKeyboardFocus(wanted: boolean): Promise<void>;
   /** Whether clicks where the pointer is should reach the overlay (true) or the window underneath (false). */
   setPointerOverContent(over: boolean): void;
+  /** Where the pointer is, relative to the page's top-left corner, wherever it is on screen. */
+  getPointerPosition(): Promise<{ x: number; y: number } | null>;
   setContentHeight(height: number): void;
 }
