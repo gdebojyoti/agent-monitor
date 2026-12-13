@@ -16,6 +16,7 @@ import {
   WarningIcon,
 } from "./icons";
 import {
+  LEFT_OUT_MARK,
   type Hold,
   type SessionCard,
   type SessionCardSnapshot,
@@ -79,13 +80,14 @@ function asText(value: unknown): string {
 }
 
 /**
- * A note the core puts in place of what it left out: the middle of long text, on a line of its own
- * (keptText in the core's steps.ts), or values nested too deeply (TOO_DEEP there). Matched by its
- * words, so a change there must be made here too. It's matched with what sets it apart from the
- * text around it, which is dropped, as the note is shown as a block: line breaks, written `\n`
- * where the text is inside a value shown as JSON, or the quotes around a value cut off as too deep.
+ * A note the core put in place of what it left out, between two LEFT_OUT_MARKs, which only the
+ * core's own notes carry. The words are kept; the line breaks the core put around them are dropped,
+ * written `\n` where the text is inside a value shown as JSON, as the note is shown as a block.
+ * Nothing outside the marks is dropped, so the text shown is the text sent, notes aside.
  */
-const LEFT_OUT_NOTE = /(?:\n|\\n|")(… (?:[\d,]+ characters not shown|nested too deeply to show) …)(?:\n|\\n|")/;
+const LEFT_OUT_NOTE = new RegExp(
+  `${LEFT_OUT_MARK}(?:\\n|\\\\n)?([^${LEFT_OUT_MARK}]*?)(?:\\n|\\\\n)?${LEFT_OUT_MARK}`,
+);
 
 /** Text from a Step's details or a prompt's input, with the core's notes of what it left out set apart. */
 function DetailText({ text }: { text: string }) {
@@ -183,8 +185,10 @@ function StepDetailsView({ sessionId, step, onShown }: { sessionId: string; step
       {step.subagent && (
         <section>
           <h3>Subagent</h3>
-          {/* In full, with its id, which a Subagent's name alone may not give. */}
-          <DetailText text={step.subagent.type ? `${step.subagent.type} (${step.subagent.id})` : step.subagent.id} />
+          {/* In full, with its id, which a Subagent's name alone may not give. As sent: it isn't kept text, so it has no notes. */}
+          <pre className="detail-text">
+            {step.subagent.type ? `${step.subagent.type} (${step.subagent.id})` : step.subagent.id}
+          </pre>
         </section>
       )}
       {(step.kind === "tool" || details.input !== null) && (
@@ -492,6 +496,12 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
           </div>
         </StepDetailsBoundary>
       </details>
+      {hold.inputShortened && (
+        // Before every button that approves the call, Always allow included.
+        <HoldNotice icon={<WarningIcon />}>
+          Part of the input isn't shown here. Allowing approves all of it: check it in VS Code.
+        </HoldNotice>
+      )}
       {held && hold.alwaysAllow.length > 0 && (
         // A suggested rule can be wider than this one call, so say what Always allow agrees to.
         <div className="hold__always-allow">
@@ -513,11 +523,6 @@ function PermissionPrompt({ hold }: { hold: PermissionHold }) {
             Always allow
           </button>
         </div>
-      )}
-      {hold.inputShortened && (
-        <HoldNotice icon={<WarningIcon />}>
-          Part of the input isn't shown here. Allow approves all of it: check it in VS Code.
-        </HoldNotice>
       )}
       {held ? (
         <>

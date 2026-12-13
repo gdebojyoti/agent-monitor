@@ -1,6 +1,6 @@
 // The Step recorder: turns hook events into a Session Card's Steps and keeps their input and result,
 // with long text shortened to its start and end.
-import type { Step, StepDetails, Subagent } from "../../shared/session-card";
+import { LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN, type Step, type StepDetails, type Subagent } from "../../shared/session-card";
 
 /** Each Session Card keeps its latest Steps up to this many, so memory stays bounded however long a Session runs. */
 export const MAX_STEPS_PER_SESSION_CARD = 200;
@@ -224,30 +224,36 @@ const DETAIL_TEXT_KEPT_EACH_END = 500;
 /** Values nested deeper than this in a Step's details are replaced, so walking them stays bounded. */
 const MAX_DETAIL_DEPTH = 100;
 
-/**
- * This note and keptText's "… N characters not shown …" are found by their words in the overlay
- * (LEFT_OUT_NOTE in the renderer's App.tsx), which sets them apart: change both together.
- */
-const TOO_DEEP = "… nested too deeply to show …";
+/** A note of what was left out, marked so the overlay can set it apart (see LEFT_OUT_MARK). */
+const leftOutNote = (words: string) => `${LEFT_OUT_MARK}${words}${LEFT_OUT_MARK}`;
+
+const TOO_DEEP = leftOutNote("… nested too deeply to show …");
 
 /** What the core keeps of a Step's details: long text shortened, very deep nesting cut off. */
 function keptDetails({ input, result }: StepDetails): StepDetails {
   return { input: keptValue(input, 0), result: keptValue(result, 0) };
 }
 
-/** A value as the core keeps it for showing: long text shortened, very deep nesting cut off. */
+/**
+ * A value as the core keeps it for showing: long text shortened, very deep nesting cut off, and
+ * any LEFT_OUT_MARK in its text or keys replaced, so only the core's own notes carry one.
+ */
 export function keptValue(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return keptText(value);
+  if (typeof value === "string") return keptText(withoutMarks(value));
   if (typeof value !== "object" || value === null) return value;
   if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;
   if (Array.isArray(value)) return value.map((item) => keptValue(item, depth + 1));
   // Object.fromEntries defines own properties, so a "__proto__" key from JSON stays a plain key.
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, keptValue(item, depth + 1)]));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [withoutMarks(key), keptValue(item, depth + 1)]),
+  );
 }
+
+const withoutMarks = (text: string) => text.replaceAll(LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN);
 
 /**
  * `text` unchanged if it's short, otherwise its start and end with a note of what was left out
- * between. Each cut falls at a line break if one is near, so lines stay whole.
+ * between, on a line of its own. Each cut falls at a line break if one is near, so lines stay whole.
  */
 function keptText(text: string): string {
   const keep = DETAIL_TEXT_KEPT_EACH_END;
@@ -263,7 +269,8 @@ function keptText(text: string): string {
   if (tailStart === tailFrom && isLowSurrogate(text.charCodeAt(tailStart))) tailStart++;
 
   const omitted = (tailStart - headEnd).toLocaleString("en-US");
-  return `${text.slice(0, headEnd)}\n… ${omitted} characters not shown …\n${text.slice(tailStart)}`;
+  // The line breaks around the words are the note's own, inside its marks.
+  return `${text.slice(0, headEnd)}${leftOutNote(`\n… ${omitted} characters not shown …\n`)}${text.slice(tailStart)}`;
 }
 
 function isHighSurrogate(code: number): boolean {

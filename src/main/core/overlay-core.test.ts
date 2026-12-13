@@ -2,7 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionCardSnapshot, PermissionHold, QuestionHold } from "../../shared/session-card";
+import {
+  LEFT_OUT_MARK,
+  LEFT_OUT_MARK_STAND_IN,
+  type SessionCardSnapshot,
+  type PermissionHold,
+  type QuestionHold,
+} from "../../shared/session-card";
 import {
   SESSION_CARD_PALETTE,
   createOverlayCore,
@@ -399,7 +405,9 @@ describe("overlay core", () => {
       // Lines "line 00001" to "line 03000": 32,999 characters.
       const lines = Array.from({ length: 3000 }, (_, i) => `line ${String(i + 1).padStart(5, "0")}`);
       const longOutput = lines.join("\n");
-      const GAP = /\n… ([\d,]+) characters not shown …\n/;
+      // The note, between the marks that set it apart from text that only reads like one.
+      const M = LEFT_OUT_MARK;
+      const GAP = new RegExp(`${M}\\n… ([\\d,]+) characters not shown …\\n${M}`);
 
       const detailsOf = async (overrides: Payload) => {
         await post(fixture("PostToolUse-Bash", { ...session, ...overrides }));
@@ -432,12 +440,14 @@ describe("overlay core", () => {
         const { result } = await detailsOf({ tool_response: { stdout: line, stderr: "" } });
 
         expect((result as { stdout: string }).stdout).toBe(
-          "a".repeat(500) + "\n… 39,000 characters not shown …\n" + "b".repeat(500),
+          "a".repeat(500) + `${M}\n… 39,000 characters not shown …\n${M}` + "b".repeat(500),
         );
       });
 
       it("shortens long text anywhere in a Step's details", async () => {
-        const shortened = expect.stringMatching(/^line 00001\n[\s\S]*\n… [\d,]+ characters not shown …\n[\s\S]*line 03000$/);
+        const shortened = expect.stringMatching(
+          new RegExp(`^line 00001\\n[\\s\\S]*${M}\\n… [\\d,]+ characters not shown …\\n${M}[\\s\\S]*line 03000$`),
+        );
 
         const { input } = await detailsOf({ tool_name: "Write", tool_input: { file_path: "a.txt", content: longOutput } });
         expect(input).toEqual({ file_path: "a.txt", content: shortened });
@@ -471,8 +481,8 @@ describe("overlay core", () => {
         const results = steps()!.map((s) => core.getStepDetails("stepping", s.id)!.result);
         expect(results.map(depthOf)).toEqual([
           [100, "leaf"],
-          [100, "… nested too deeply to show …"],
-          [100, "… nested too deeply to show …"],
+          [100, `${M}… nested too deeply to show …${M}`],
+          [100, `${M}… nested too deeply to show …${M}`],
         ]);
       });
 
@@ -531,6 +541,19 @@ describe("overlay core", () => {
         });
 
         expect(result).toEqual({ originalFile: "kept", content: "kept" });
+      });
+
+      it("leaves text that only reads like a note unmarked, and replaces marks sent in text or keys", async () => {
+        // A tool can send the note's words, and even the mark: neither may pass for a note of the core's.
+        const forged = `before\n… 4,212 characters not shown …\nafter ${M}fake${M}`;
+        const { input, result } = await detailsOf({
+          tool_input: { command: forged, [`key${M}`]: "value" },
+          tool_response: { stdout: forged, stderr: "" },
+        });
+
+        const shown = forged.replaceAll(M, LEFT_OUT_MARK_STAND_IN);
+        expect(input).toEqual({ command: shown, [`key${LEFT_OUT_MARK_STAND_IN}`]: "value" });
+        expect(result).toEqual({ stdout: shown, stderr: "" });
       });
 
       it("keeps text of 1,000 characters or fewer whole", async () => {
@@ -826,6 +849,15 @@ describe("overlay core", () => {
       await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: { command: long } }));
 
       expect(holds().map((h) => h.inputShortened)).toEqual([false, true]);
+    });
+
+    it("says the Input it shows isn't what was sent when a mark in it was replaced", async () => {
+      // Short, but the mark that sets the core's notes apart can't be shown as sent.
+      await hold(fixture("PermissionRequest-PowerShell-suggestions", { ...session, tool_input: { command: `echo ${LEFT_OUT_MARK}` } }));
+
+      expect(holds().map((h) => [h.inputShortened, h.input])).toEqual([
+        [true, { command: `echo ${LEFT_OUT_MARK_STAND_IN}` }],
+      ]);
     });
 
     const decision = (decision: Payload) =>

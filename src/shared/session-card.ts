@@ -47,6 +47,18 @@ export interface Step {
 }
 
 /**
+ * Marks the start and end of each note the core puts in place of what it left out of a Step's
+ * details or a prompt's input, such as "… 4,212 characters not shown …". The overlay sets apart
+ * only what's between two of these, never text that merely reads like a note. A private-use
+ * character, which the core replaces wherever it comes in text it's sent, so no tool's input or
+ * result can pass for a note.
+ */
+export const LEFT_OUT_MARK = "";
+
+/** What the core puts in place of a mark that came in text it was sent. */
+export const LEFT_OUT_MARK_STAND_IN = "�";
+
+/**
  * A Step's input and result, which the snapshot leaves out to stay small. Text longer than 1,000
  * characters keeps its first and last 500, and nesting deeper than 100 levels is cut off.
  */
