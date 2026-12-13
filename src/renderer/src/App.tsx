@@ -74,6 +74,43 @@ function useReportContentHeight() {
   return ref;
 }
 
+/**
+ * Lets clicks on the overlay's transparent parts, such as the gaps between Session Cards or
+ * beside the "No Sessions" pill, go to the window underneath. The window lets every click
+ * through until this tells it the pointer is over a Session Card or the scrollbar.
+ */
+function usePassClicksThrough(cards: SessionCardSnapshot) {
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const over = useRef(false);
+  const check = (target: Element | null, x: number) => {
+    // The page's scrollbar is to the right of clientWidth, when the content is taller than the screen.
+    const next = x >= document.documentElement.clientWidth || target?.closest(".session-card") != null;
+    if (next === over.current) return;
+    over.current = next;
+    window.agentMonitor.setPointerOverContent(next);
+  };
+  useEffect(() => {
+    const onMove = (event: MouseEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY };
+      // With a button held (dragging the scrollbar, say), the drag carries on wherever it goes.
+      if (event.buttons === 0) check(event.target as Element, event.clientX);
+    };
+    const onLeave = () => {
+      pointer.current = null;
+    };
+    document.addEventListener("mousemove", onMove);
+    document.documentElement.addEventListener("mouseleave", onLeave);
+    return () => {
+      document.removeEventListener("mousemove", onMove);
+      document.documentElement.removeEventListener("mouseleave", onLeave);
+    };
+  }, []);
+  // A Session Card can appear or go from under a pointer that isn't moving.
+  useEffect(() => {
+    if (pointer.current) check(document.elementFromPoint(pointer.current.x, pointer.current.y), pointer.current.x);
+  }, [cards]);
+}
+
 /** A value from a Step's details, as text: strings as they are, anything else as indented JSON. */
 function asText(value: unknown): string {
   return typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
@@ -902,6 +939,7 @@ function SessionCardView({
 export function App() {
   const cards = useSessionCards();
   const ref = useReportContentHeight();
+  usePassClicksThrough(cards);
   const [openSessions, setOpenSessions] = useState<ReadonlySet<string>>(new Set());
   const toggle = (sessionId: string) =>
     setOpenSessions((open) => {
@@ -923,7 +961,12 @@ export function App() {
 
   return (
     <div className="overlay" ref={ref}>
-      {cards.length > 0 && (
+      {cards.length === 0 ? (
+        <div className="idle-pill" role="status">
+          <span className="idle-pill__dot" aria-hidden="true" />
+          No Sessions
+        </div>
+      ) : (
         <ul className="session-cards" aria-label="Claude Code Sessions">
           {cards.map((card) => (
             <SessionCardView

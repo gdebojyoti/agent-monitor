@@ -21,6 +21,11 @@ export const IPC = {
    * "Other"), so the overlay may take keyboard focus; false when they're done with it.
    */
   keyboardFocus: "overlay:keyboard-focus",
+  /**
+   * renderer → main: true when the pointer is over a Session Card or the scrollbar, so the overlay
+   * takes the click; false when it's over a transparent part, so the click goes to the window underneath.
+   */
+  pointerOverContent: "overlay:pointer-over-content",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
 } as const;
@@ -42,5 +47,7 @@ export interface AgentMonitorApi {
   jumpBack(sessionId: string): Promise<void>;
   /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
   setKeyboardFocus(wanted: boolean): Promise<void>;
+  /** Whether clicks where the pointer is should reach the overlay (true) or the window underneath (false). */
+  setPointerOverContent(over: boolean): void;
   setContentHeight(height: number): void;
 }
