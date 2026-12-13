@@ -36,7 +36,7 @@ The Session has finished responding and is waiting for the user's next prompt.
 _Avoid_: Done, stopped, finished
 
 **Ended**:
-The Session has terminated and will never do anything again.
+The Session has terminated and will never do anything again. Its Session Card stays until Dismissed, unless the Session ended because of clearing or resuming: then the new Session replaces it, and its Session Card is removed.
 _Avoid_: Closed, dead, done
 
 ### Responding
@@ -54,5 +54,5 @@ Bringing a Session's VS Code window to the front with the Session's Claude Code 
 _Avoid_: Focus, go to, switch
 
 **Dismiss**:
-The user removing a Session Card from the overlay once its Session is done. A Dismissed Session's Card reappears if the Session does anything new.
+The user removing a Session Card from the overlay, usually once its Session is done. A Dismissed Session's Card reappears if the Session does anything new. A Dismissed Ended Session's Card is forgotten, Steps and all: if its conversation is resumed, it comes back as a new Session Card.
 _Avoid_: Close, delete, cross off

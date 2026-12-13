@@ -25,7 +25,10 @@ export interface Subagent {
 }
 
 export interface Step {
-  /** Unique within its Session Card, and increasing in the order the Session Card's Steps were recorded. */
+  /**
+   * Unique across all Session Cards, even one removed and recreated under the same session ID, and
+   * increasing in the order Steps were recorded.
+   */
   id: number;
   /**
    * Starts at 1 and goes up each time the Step is updated in place with new details, as a
@@ -147,6 +150,6 @@ export interface SessionCard {
 
 /**
  * Session Cards that need the user first, then the rest, each group in the order their Sessions were
- * first seen.
+ * first seen. Dismissed Session Cards are left out.
  */
 export type SessionCardSnapshot = readonly SessionCard[];

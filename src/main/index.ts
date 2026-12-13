@@ -155,6 +155,9 @@ async function start() {
   ipcMain.handle(IPC.answerQuestion, (_event, holdId: unknown, answers: unknown) =>
     typeof holdId === "number" && isQuestionAnswers(answers) ? core.answerQuestion(holdId, answers) : false,
   );
+  ipcMain.handle(IPC.dismiss, (_event, sessionId: unknown) =>
+    typeof sessionId === "string" ? core.dismiss(sessionId) : false,
+  );
   ipcMain.handle(IPC.jumpBack, async (_event, sessionId: unknown) => {
     if (typeof sessionId === "string") await core.jumpBack(sessionId);
   });

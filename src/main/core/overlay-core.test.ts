@@ -1285,6 +1285,126 @@ describe("overlay core", () => {
     });
   });
 
+  describe("Dismiss and clean-up", () => {
+    const session = { session_id: "done" };
+
+    it.each([
+      ["clear", fixture("SessionEnd-clear", session)],
+      ["resume", fixture("SessionEnd-other", { ...session, reason: "resume" })],
+    ])("removes the Session Card when its Session ends because of %s, as a new Session replaces it", async (_, end) => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      await post(fixture("Stop", session));
+      const stepId = core.getSessionCards()[0]!.steps[0]!.id;
+
+      await post(end);
+
+      expect(core.getSessionCards()).toEqual([]);
+      expect(core.getStepDetails("done", stepId)).toBeNull();
+    });
+
+    it("never reuses a removed Session Card's Step ids, so a late request for its details finds nothing", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      const oldStepId = core.getSessionCards()[0]!.steps[0]!.id;
+      await post(fixture("SessionEnd-clear", session));
+
+      // Resuming the cleared conversation reuses its session ID.
+      await post(fixture("SessionStart-resume", session));
+      await post(fixture("PostToolUse-Read", session));
+
+      expect(core.getSessionCards()[0]!.steps.map((s) => s.id)).not.toContain(oldStepId);
+      expect(core.getStepDetails("done", oldStepId)).toBeNull();
+    });
+
+    it("keeps a Session Card that ended for any other reason, at Ended, until it's Dismissed", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("SessionEnd-other", session));
+
+      expect(core.getSessionCards().map((c) => c.state)).toEqual(["ended"]);
+    });
+
+    it("hides a Dismissed Session Card and keeps showing the others", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("SessionStart-startup", { session_id: "other" }));
+
+      const published = nextSnapshot();
+      expect(core.dismiss("done")).toBe(true);
+
+      expect((await published).map((c) => c.sessionId)).toEqual(["other"]);
+      expect(core.getSessionCards().map((c) => c.sessionId)).toEqual(["other"]);
+    });
+
+    it("shows a Dismissed Session Card again, with its Steps, when its Session does anything new", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      await post(fixture("Stop", session));
+      core.dismiss("done");
+
+      await post(fixture("UserPromptSubmit", session));
+
+      const [card] = core.getSessionCards();
+      expect(card).toMatchObject({ sessionId: "done", state: "working" });
+      expect(card!.steps.map((s) => s.name)).toEqual(["Bash"]);
+    });
+
+    it("forgets an Ended Session's Steps once its Session Card is Dismissed, as it will never come back", async () => {
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      await post(fixture("SessionEnd-other", session));
+      const stepId = core.getSessionCards()[0]!.steps[0]!.id;
+
+      expect(core.dismiss("done")).toBe(true);
+
+      expect(core.getSessionCards()).toEqual([]);
+      expect(core.getStepDetails("done", stepId)).toBeNull();
+    });
+
+    it("shows a resumed conversation as a new Session Card once its Ended Session Card was Dismissed", async () => {
+      // Resuming a conversation reuses its session ID, as the recorded fixtures show.
+      await post(fixture("UserPromptSubmit", session));
+      await post(fixture("PostToolUse-Bash", session));
+      await post(fixture("SessionEnd-other", session));
+      core.dismiss("done");
+
+      await post(fixture("SessionStart-resume", session));
+
+      expect(core.getSessionCards()).toEqual([
+        expect.objectContaining({ sessionId: "done", state: "idle", steps: [] }),
+      ]);
+    });
+
+    it("shows a Dismissed Session Card again, at Ended, when its Session ends", async () => {
+      await post(fixture("SessionStart-startup", session));
+      core.dismiss("done");
+
+      await post(fixture("SessionEnd-other", session));
+
+      expect(core.getSessionCards().map((c) => c.state)).toEqual(["ended"]);
+    });
+
+    it("does nothing when asked to Dismiss a Session it doesn't know", async () => {
+      await post(fixture("SessionStart-startup", session));
+      const before = core.getSessionCards();
+
+      expect(core.dismiss("unknown")).toBe(false);
+      expect(core.getSessionCards()).toBe(before);
+    });
+
+    it("keeps a Dismissed Session Card hidden for an event that changes nothing", async () => {
+      await post(fixture("SessionStart-startup", session));
+      await post(fixture("Stop", session));
+      core.dismiss("done");
+
+      // Claude Code sends a SubagentStop with no SubagentStart after every Stop. It isn't activity.
+      await post(fixture("SubagentStop", session));
+
+      expect(core.getSessionCards()).toEqual([]);
+    });
+  });
+
   describe("jump back", () => {
     const SESSION_ID = "95364cf8-80ba-42fc-84ba-670d5c5be3f3";
 
@@ -1490,12 +1610,16 @@ describe("overlay core", () => {
       await postToDebugCore(fixture("UserPromptSubmit", { session_id: "s" }));
       await postToDebugCore(fixture("SubagentStop", { session_id: "s" }));
       await postToDebugCore(fixture("SessionEnd-other", { session_id: "s" }));
+      await postToDebugCore(fixture("UserPromptSubmit", { session_id: "t" }));
+      await postToDebugCore(fixture("SessionEnd-clear", { session_id: "t" }));
 
       expect(entries).toEqual([
         { event: "SessionStart", sessionId: "s", source: "startup", outcome: "idle" },
         { event: "UserPromptSubmit", sessionId: "s", outcome: "working" },
         { event: "SubagentStop", sessionId: "s", agentId: "ab148492a618fa571", outcome: "ignored" },
         { event: "SessionEnd", sessionId: "s", reason: "other", outcome: "ended" },
+        { event: "UserPromptSubmit", sessionId: "t", outcome: "working" },
+        { event: "SessionEnd", sessionId: "t", reason: "clear", outcome: "removed" },
       ] satisfies DebugEntry[]);
     });
 

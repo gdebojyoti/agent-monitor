@@ -581,13 +581,24 @@ function OtherField({ question, text, onType }: { question: string; text: string
   );
 }
 
-function SessionCardView({ card, open, onToggle }: { card: SessionCard; open: boolean; onToggle: () => void }) {
+function SessionCardView({
+  card,
+  open,
+  onToggle,
+  onDismiss,
+}: {
+  card: SessionCard;
+  open: boolean;
+  onToggle: () => void;
+  onDismiss: () => void;
+}) {
   const { label, colour, state, holds } = card;
   // Nothing to show if it fails: the core logs why, and VS Code is where the user is headed anyway.
   const jumpBack = () =>
     window.agentMonitor.jumpBack(card.sessionId).catch((error: unknown) => {
       console.error("Agent Monitor: couldn't jump back to a Session", error);
     });
+  const sessionName = label.folder || "this Session";
   return (
     <li className={`session-card session-card--${state}`} style={{ "--session-card-colour": colour } as React.CSSProperties}>
       <div className="session-card__top">
@@ -604,11 +615,25 @@ function SessionCardView({ card, open, onToggle }: { card: SessionCard; open: bo
         <button
           type="button"
           className="session-card__jump"
-          aria-label={`Jump back to ${label.folder || "this Session"} in VS Code`}
+          aria-label={`Jump back to ${sessionName} in VS Code`}
           title="Jump back to this Session in VS Code"
           onClick={jumpBack}
         >
           ↗
+        </button>
+        {/* Offered in every state: a Session whose VS Code was killed never ends, and stays Working or Needs you. */}
+        <button
+          type="button"
+          className="session-card__dismiss"
+          aria-label={`Dismiss ${sessionName}`}
+          title={
+            state === "ended"
+              ? "Dismiss. The Session has ended, so its Steps are forgotten."
+              : "Dismiss. It comes back if the Session does anything new."
+          }
+          onClick={onDismiss}
+        >
+          ×
         </button>
       </div>
       {holds.map((hold) =>
@@ -633,6 +658,17 @@ export function App() {
       if (!next.delete(sessionId)) next.add(sessionId);
       return next;
     });
+  const dismiss = (sessionId: string) => {
+    // A Session Card that comes back starts with its Steps hidden.
+    setOpenSessions((open) => {
+      const next = new Set(open);
+      next.delete(sessionId);
+      return next;
+    });
+    window.agentMonitor.dismiss(sessionId).catch((error: unknown) => {
+      console.error("Agent Monitor: couldn't Dismiss a Session Card", error);
+    });
+  };
 
   return (
     <div className="overlay" ref={ref}>
@@ -644,6 +680,7 @@ export function App() {
               card={card}
               open={openSessions.has(card.sessionId)}
               onToggle={() => toggle(card.sessionId)}
+              onDismiss={() => dismiss(card.sessionId)}
             />
           ))}
         </ul>
