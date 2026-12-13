@@ -243,13 +243,28 @@ export function keptValue(value: unknown, depth = 0): unknown {
   if (typeof value !== "object" || value === null) return value;
   if (depth >= MAX_DETAIL_DEPTH) return TOO_DEEP;
   if (Array.isArray(value)) return value.map((item) => keptValue(item, depth + 1));
+  const entries = Object.entries(value);
+  const keys = keysWithoutMarks(entries.map(([key]) => key));
   // Object.fromEntries defines own properties, so a "__proto__" key from JSON stays a plain key.
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [withoutMarks(key), keptValue(item, depth + 1)]),
-  );
+  return Object.fromEntries(entries.map(([, item], i) => [keys[i]!, keptValue(item, depth + 1)]));
 }
 
 const withoutMarks = (text: string) => text.replaceAll(LEFT_OUT_MARK, LEFT_OUT_MARK_STAND_IN);
+
+/**
+ * An object's keys with any LEFT_OUT_MARK replaced, still all different, so no field is lost: a
+ * key that would then match another of the object's keys gets more stand-ins until it doesn't.
+ */
+function keysWithoutMarks(keys: readonly string[]): string[] {
+  const taken = new Set(keys);
+  return keys.map((key) => {
+    if (!key.includes(LEFT_OUT_MARK)) return key;
+    let renamed = withoutMarks(key);
+    while (taken.has(renamed)) renamed += LEFT_OUT_MARK_STAND_IN;
+    taken.add(renamed);
+    return renamed;
+  });
+}
 
 /**
  * `text` unchanged if it's short, otherwise its start and end with a note of what was left out

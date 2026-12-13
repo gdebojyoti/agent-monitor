@@ -556,6 +556,18 @@ describe("overlay core", () => {
         expect(result).toEqual({ stdout: shown, stderr: "" });
       });
 
+      it("keeps every field when a key with a mark replaced would match another key", async () => {
+        const S = LEFT_OUT_MARK_STAND_IN;
+        const { result } = await detailsOf({
+          tool_response: { [`key${M}`]: "first", [`key${S}`]: "second", [`key${M}${M}`]: "third", [`key${S}${S}`]: "fourth" },
+        });
+
+        expect(Object.values(result as Payload).sort()).toEqual(["first", "fourth", "second", "third"]);
+        expect(Object.keys(result as Payload).some((key) => key.includes(M))).toBe(false);
+        // Keys that had no mark keep their names.
+        expect(result).toMatchObject({ [`key${S}`]: "second", [`key${S}${S}`]: "fourth" });
+      });
+
       it("keeps text of 1,000 characters or fewer whole", async () => {
         const text = "x".repeat(1000);
         const { result } = await detailsOf({ tool_response: { stdout: text, stderr: "" } });
