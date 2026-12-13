@@ -8,8 +8,8 @@ I want to build a small always-on-top desktop overlay that shows what my Claude 
 
 ## What the tool should do
 1. Sit in the top-right corner of the screen, always on top, small and unobtrusive.
-2. Show one little "buddy" per active Claude Code agent/session.
-3. Clicking a buddy shows what that agent is doing, step by step.
+2. Show one little card per active Claude Code agent/session.
+3. Clicking a card shows what that agent is doing, step by step.
 4. If an agent needs permission, I can click Allow/Deny right in the overlay.
 5. If an agent asks me a question, I can answer it from the overlay.
 6. An arrow button jumps me back to that agent's VS Code window/tab.
