@@ -74,6 +74,63 @@ function useReportContentHeight() {
   return ref;
 }
 
+/**
+ * Lets clicks on the overlay's transparent parts, such as the gaps between Session Cards or
+ * beside the "No Sessions" pill, go to the window underneath. The window lets every click
+ * through until this tells it the pointer is over a Session Card or the scrollbar.
+ */
+function usePassClicksThrough(cards: SessionCardSnapshot) {
+  const over = useRef(false);
+  /** Counts mouse moves and pointer requests, so an answer that comes back after a newer one is dropped. */
+  const latest = useRef(0);
+  const check = (target: Element | null, x: number) => {
+    // The page's scrollbar is to the right of clientWidth, when the content is taller than the screen.
+    const next = x >= document.documentElement.clientWidth || target?.closest(".session-card") != null;
+    if (next === over.current) return;
+    over.current = next;
+    window.agentMonitor.setPointerOverContent(next);
+  };
+  /**
+   * A Session Card can appear or go from under a pointer that isn't moving, sending no mouse
+   * moves, so this asks where the pointer is. Outside the window, nothing here takes clicks.
+   */
+  const checkStillPointer = () => {
+    const asked = ++latest.current;
+    window.agentMonitor.getPointerPosition().then(
+      (pointer) => {
+        // The pointer has moved since (or been asked about again): that newer check stands.
+        if (asked !== latest.current) return;
+        if (pointer) check(document.elementFromPoint(pointer.x, pointer.y), pointer.x);
+        else check(null, -1);
+      },
+      (error: unknown) => console.error("Agent Monitor: couldn't find the pointer", error),
+    );
+  };
+  useEffect(() => {
+    // A reloaded page starts here not over a Session Card; the main process may remember otherwise.
+    window.agentMonitor.setPointerOverContent(false);
+    const onMove = (event: MouseEvent) => {
+      latest.current++;
+      // With a button held (dragging the scrollbar, say), the drag carries on wherever it goes.
+      if (event.buttons === 0) check(event.target as Element, event.clientX);
+    };
+    document.addEventListener("mousemove", onMove);
+    // The window grows and shrinks with its content after the Session Cards change.
+    window.addEventListener("resize", checkStillPointer);
+    // Scrolling moves Session Cards and gaps under a pointer that isn't moving.
+    window.addEventListener("scroll", checkStillPointer);
+    // A hidden overlay gets no mouse moves, so the pointer may be somewhere else by the time it's shown.
+    const unsubscribeShown = window.agentMonitor.onShown(checkStillPointer);
+    return () => {
+      document.removeEventListener("mousemove", onMove);
+      window.removeEventListener("resize", checkStillPointer);
+      window.removeEventListener("scroll", checkStillPointer);
+      unsubscribeShown();
+    };
+  }, []);
+  useEffect(checkStillPointer, [cards]);
+}
+
 /** A value from a Step's details, as text: strings as they are, anything else as indented JSON. */
 function asText(value: unknown): string {
   return typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
@@ -594,7 +651,15 @@ function useKeyboardWhileTyping() {
       e.preventDefault();
       focusTaken.current = true;
       focusOwner = ref;
-      void window.agentMonitor.setKeyboardFocus(true).then(() => ref.current?.focus());
+      void window.agentMonitor.setKeyboardFocus(true).then((taken) => {
+        if (taken) {
+          ref.current?.focus();
+        } else {
+          // Hidden meanwhile: the next click into the field asks again.
+          focusTaken.current = false;
+          if (focusOwner === ref) focusOwner = null;
+        }
+      });
     },
     onBlur: release,
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -902,6 +967,7 @@ function SessionCardView({
 export function App() {
   const cards = useSessionCards();
   const ref = useReportContentHeight();
+  usePassClicksThrough(cards);
   const [openSessions, setOpenSessions] = useState<ReadonlySet<string>>(new Set());
   const toggle = (sessionId: string) =>
     setOpenSessions((open) => {
@@ -923,7 +989,12 @@ export function App() {
 
   return (
     <div className="overlay" ref={ref}>
-      {cards.length > 0 && (
+      {cards.length === 0 ? (
+        <div className="no-sessions-pill" role="status">
+          <span className="no-sessions-pill__dot" aria-hidden="true" />
+          No Sessions
+        </div>
+      ) : (
         <ul className="session-cards" aria-label="Claude Code Sessions">
           {cards.map((card) => (
             <SessionCardView

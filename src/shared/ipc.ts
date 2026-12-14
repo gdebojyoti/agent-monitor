@@ -21,6 +21,18 @@ export const IPC = {
    * "Other"), so the overlay may take keyboard focus; false when they're done with it.
    */
   keyboardFocus: "overlay:keyboard-focus",
+  /**
+   * renderer → main: true when the pointer is over a Session Card or the scrollbar, so the overlay
+   * takes the click; false when it's over a transparent part, so the click goes to the window underneath.
+   */
+  pointerOverContent: "overlay:pointer-over-content",
+  /** main → renderer: the user has shown the overlay again, so whatever is under the pointer may have changed. */
+  overlayShown: "overlay:shown",
+  /**
+   * renderer → main (invoke): where the pointer is, in the page's coordinates, even if it isn't
+   * moving; null when it isn't over the overlay or the overlay is hidden.
+   */
+  pointerPosition: "overlay:pointer-position",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
 } as const;
@@ -40,7 +52,16 @@ export interface AgentMonitorApi {
   dismiss(sessionId: string): Promise<boolean>;
   /** Brings the Session's VS Code window forward and opens its tab. Resolves once done, whether or not it worked. */
   jumpBack(sessionId: string): Promise<void>;
-  /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
-  setKeyboardFocus(wanted: boolean): Promise<void>;
+  /**
+   * Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done, with
+   * whether the overlay may now have focus: false if asked for it while hidden.
+   */
+  setKeyboardFocus(wanted: boolean): Promise<boolean>;
+  /** Whether clicks where the pointer is should reach the overlay (true) or the window underneath (false). */
+  setPointerOverContent(over: boolean): void;
+  /** Calls the listener whenever the user shows the overlay again. Returns an unsubscribe function. */
+  onShown(listener: () => void): () => void;
+  /** Where the pointer is, relative to the page's top-left corner, or null if it isn't over the shown overlay. */
+  getPointerPosition(): Promise<{ x: number; y: number } | null>;
   setContentHeight(height: number): void;
 }
