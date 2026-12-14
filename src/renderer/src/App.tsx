@@ -111,9 +111,12 @@ function usePassClicksThrough(cards: SessionCardSnapshot) {
     document.addEventListener("mousemove", onMove);
     // The window grows and shrinks with its content after the Session Cards change.
     window.addEventListener("resize", checkStillPointer);
+    // A hidden overlay gets no mouse moves, so the pointer may be somewhere else by the time it's shown.
+    const unsubscribeShown = window.agentMonitor.onShown(checkStillPointer);
     return () => {
       document.removeEventListener("mousemove", onMove);
       window.removeEventListener("resize", checkStillPointer);
+      unsubscribeShown();
     };
   }, []);
   useEffect(checkStillPointer, [cards]);

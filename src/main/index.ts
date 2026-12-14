@@ -19,6 +19,8 @@ let overlay: BrowserWindow | null = null;
 let contentHeight = 1;
 /** Whether the user wants the overlay shown: false once they hide it with the hotkey or the tray icon. */
 let shown = true;
+/** What the renderer last said: whether the pointer is over a Session Card (see IPC.pointerOverContent). */
+let pointerOverContent = false;
 /** Kept here so the tray icon isn't garbage-collected away. */
 let tray: Tray | null = null;
 
@@ -71,11 +73,10 @@ function createOverlayWindow(core: OverlayCore) {
   });
   window.setAlwaysOnTop(true, "screen-saver");
   // Clicks go through to the window underneath until the pointer is over a Session Card (see
-  // IPC.pointerOverContent). forward still sends the renderer mouse moves, so it can tell.
+  // applyClickThrough and IPC.pointerOverContent).
   window.setIgnoreMouseEvents(true, { forward: true });
-  window.once("ready-to-show", () => {
-    if (shown) window.showInactive();
-  });
+  // Shown even if the user has hidden it already: hiding only makes it see-through (see setShown).
+  window.once("ready-to-show", () => window.showInactive());
   // Once the user clicks away from the "Other" field's window, the overlay stops taking focus again.
   window.on("blur", () => window.setFocusable(false));
 
@@ -128,12 +129,33 @@ function setKeyboardFocus(wanted: boolean) {
   }
 }
 
-/** Shows or hides the overlay. Showing it never takes keyboard focus from the app the user is in. */
+/**
+ * Clicks go to the window underneath, except over a Session Card while the overlay is shown.
+ * forward sends the renderer mouse moves even while clicks go through, so it can tell when the
+ * pointer reaches a Session Card. A hidden overlay needs none.
+ */
+function applyClickThrough() {
+  if (!overlay) return;
+  if (shown) overlay.setIgnoreMouseEvents(!pointerOverContent, { forward: true });
+  else overlay.setIgnoreMouseEvents(true);
+}
+
+/**
+ * Shows or hides the overlay, without taking keyboard focus from the app the user is in.
+ *
+ * Hidden means see-through and letting every click through, not hide(): after hide() and
+ * showInactive(), Windows still sends the overlay's clicks to it, but Chromium drops every mouse
+ * press (only the release reaches the page), so no button on it works until it next takes focus.
+ */
 function setShown(wanted: boolean) {
   shown = wanted;
   if (overlay) {
-    if (wanted) overlay.showInactive();
-    else overlay.hide();
+    // So keys typed next can't go to an "Other" field the user can no longer see.
+    if (!wanted) setKeyboardFocus(false);
+    overlay.setOpacity(wanted ? 1 : 0);
+    applyClickThrough();
+    // The pointer may have moved on or off a Session Card while the overlay was hidden.
+    if (wanted) overlay.webContents.send(IPC.overlayShown);
   }
   updateTrayMenu();
 }
@@ -241,7 +263,9 @@ async function start() {
     if (typeof wanted === "boolean") setKeyboardFocus(wanted);
   });
   ipcMain.on(IPC.pointerOverContent, (_event, over: unknown) => {
-    if (typeof over === "boolean") overlay?.setIgnoreMouseEvents(!over, { forward: true });
+    if (typeof over !== "boolean") return;
+    pointerOverContent = over;
+    applyClickThrough();
   });
   ipcMain.handle(IPC.pointerPosition, () => {
     if (!overlay) return null;
