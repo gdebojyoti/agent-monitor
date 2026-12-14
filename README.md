@@ -15,7 +15,7 @@ The overlay learns about Sessions from Claude Code hooks, which post each event 
 
 ### 1. Choose a shared secret
 
-The overlay only accepts requests that carry a shared secret. This keeps out web pages, other users' programs, and any program that doesn't know the secret. It isn't a wall against programs running as you: any of them can read your user environment variables, and with the secret they could send the overlay fake Sessions. Set it once as a **user** environment variable, so that both VS Code and the overlay can read it. In PowerShell:
+The overlay only accepts requests that carry a shared secret. This keeps out web pages and programs that don't know the secret. It isn't a wall against programs running as you, nor against another user account on your PC while the overlay isn't running: see [Security](#security). Set it once as a **user** environment variable, so that both VS Code and the overlay can read it. In PowerShell:
 
 ```powershell
 $bytes = New-Object byte[] 32
@@ -199,6 +199,22 @@ Set-Content "$env:APPDATA\agent-monitor\settings.json" '{ "hotkey": "Ctrl+Shift+
 ```
 
 Then restart the overlay. `hotkey` is the only setting in this file: the port and the secret are environment variables (steps 1 and 2), because the hooks need them too. If the file isn't valid JSON, or has a setting it doesn't know, the overlay doesn't start and says what's wrong. If another app already uses the hotkey, the overlay starts without it and says so; show and hide it from its tray icon until you choose another one.
+
+## Security
+
+Agent Monitor assumes that no other user account on your PC is hostile.
+
+What is protected:
+
+- **Web pages.** The overlay listens only on `127.0.0.1`, and turns away any request without the secret.
+- **Programs that don't know the secret, while the overlay is running.** They can't send it fake Sessions or answer a Hold.
+
+What isn't:
+
+- **Programs running as you.** They can read your user environment variables, so they can learn the secret and send the overlay fake Sessions. They gain little: they could already edit `%USERPROFILE%\.claude\settings.json` to allow any tool.
+- **Another user account on the same PC, while the overlay isn't running.** On Windows, loopback ports aren't per user, so another account can listen on port 47820 while the overlay isn't using it. The hooks don't check who is listening: they send that program your prompts, your tool calls with their inputs and results, and the secret. The PermissionRequest hook also prints whatever answer comes back, so that program can answer `allow`, and Claude Code then runs the tool without asking you. With the secret, it can also send the overlay fake Sessions once the overlay is running again.
+
+If you share your PC with accounts you don't trust, keep the overlay running whenever you use Claude Code, or take the hooks out of your settings when you stop it.
 
 ## Development
 
