@@ -21,6 +21,8 @@ let contentHeight = 1;
 let shown = true;
 /** What the renderer last said: whether the pointer is over a Session Card (see IPC.pointerOverContent). */
 let pointerOverContent = false;
+/** Set once Agent Monitor is quitting, the only time the overlay window may close. */
+let quitting = false;
 /** Kept here so the tray icon isn't garbage-collected away. */
 let tray: Tray | null = null;
 
@@ -79,6 +81,11 @@ function createOverlayWindow(core: OverlayCore) {
   window.once("ready-to-show", () => window.showInactive());
   // Once the user clicks away from the "Other" field's window, the overlay stops taking focus again.
   window.on("blur", () => window.setFocusable(false));
+  // Alt+F4 while typing in an "Other" field would close it, leaving nothing for Show to bring back.
+  // It closes only when Agent Monitor quits.
+  window.on("close", (event) => {
+    if (!quitting) event.preventDefault();
+  });
 
   const unsubscribe = core.subscribe((snapshot) => {
     if (!window.isDestroyed()) window.webContents.send(IPC.sessionCardsChanged, snapshot);
@@ -117,9 +124,11 @@ function isQuestionAnswers(value: unknown): value is QuestionAnswer[] {
  * taking focus again. Windows doesn't hand focus back to the app the user was in, and the overlay
  * can't name that app without a native library, so the user clicks back into it.
  */
-function setKeyboardFocus(wanted: boolean) {
-  if (!overlay) return;
+function setKeyboardFocus(wanted: boolean): boolean {
+  if (!overlay) return false;
   if (wanted) {
+    // A click into the field just before the overlay was hidden mustn't give focus to a field the user can't see.
+    if (!shown) return false;
     overlay.setFocusable(true);
     overlay.focus();
   } else {
@@ -127,6 +136,7 @@ function setKeyboardFocus(wanted: boolean) {
     if (overlay.isFocused()) overlay.blur();
     overlay.setFocusable(false);
   }
+  return wanted;
 }
 
 /**
@@ -260,7 +270,7 @@ async function start() {
     if (typeof sessionId === "string") await core.jumpBack(sessionId);
   });
   ipcMain.handle(IPC.keyboardFocus, (_event, wanted: unknown) => {
-    if (typeof wanted === "boolean") setKeyboardFocus(wanted);
+    return typeof wanted === "boolean" ? setKeyboardFocus(wanted) : false;
   });
   ipcMain.on(IPC.pointerOverContent, (_event, over: unknown) => {
     if (typeof over !== "boolean") return;
@@ -282,7 +292,10 @@ async function start() {
 
   overlay = createOverlayWindow(core);
   createTray(registerHotkey(hotkey, settingsFile) ? hotkey : null);
-  app.on("before-quit", () => void core.close());
+  app.on("before-quit", () => {
+    quitting = true;
+    void core.close();
+  });
   app.on("will-quit", () => globalShortcut.unregisterAll());
 }
 

@@ -49,8 +49,11 @@ export interface AgentMonitorApi {
   dismiss(sessionId: string): Promise<boolean>;
   /** Brings the Session's VS Code window forward and opens its tab. Resolves once done, whether or not it worked. */
   jumpBack(sessionId: string): Promise<void>;
-  /** Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done. */
-  setKeyboardFocus(wanted: boolean): Promise<void>;
+  /**
+   * Lets the overlay take keyboard focus (true) or gives it up (false). Resolves once done, with
+   * whether the overlay may now have focus: false if asked for it while hidden.
+   */
+  setKeyboardFocus(wanted: boolean): Promise<boolean>;
   /** Whether clicks where the pointer is should reach the overlay (true) or the window underneath (false). */
   setPointerOverContent(over: boolean): void;
   /** Calls the listener whenever the user shows the overlay again. Returns an unsubscribe function. */

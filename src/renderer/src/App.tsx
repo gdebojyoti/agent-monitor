@@ -81,6 +81,8 @@ function useReportContentHeight() {
  */
 function usePassClicksThrough(cards: SessionCardSnapshot) {
   const over = useRef(false);
+  /** Counts mouse moves and pointer requests, so an answer that comes back after a newer one is dropped. */
+  const latest = useRef(0);
   const check = (target: Element | null, x: number) => {
     // The page's scrollbar is to the right of clientWidth, when the content is taller than the screen.
     const next = x >= document.documentElement.clientWidth || target?.closest(".session-card") != null;
@@ -93,9 +95,11 @@ function usePassClicksThrough(cards: SessionCardSnapshot) {
    * moves, so this asks where the pointer is. Outside the window, nothing here takes clicks.
    */
   const checkStillPointer = () => {
+    const asked = ++latest.current;
     window.agentMonitor.getPointerPosition().then(
       (pointer) => {
-        if (!pointer) return;
+        // The pointer has moved since (or been asked about again): that newer check stands.
+        if (!pointer || asked !== latest.current) return;
         const inside = pointer.x >= 0 && pointer.y >= 0 && pointer.x < innerWidth && pointer.y < innerHeight;
         if (inside) check(document.elementFromPoint(pointer.x, pointer.y), pointer.x);
         else check(null, -1);
@@ -104,18 +108,24 @@ function usePassClicksThrough(cards: SessionCardSnapshot) {
     );
   };
   useEffect(() => {
+    // A reloaded page starts here not over a Session Card; the main process may remember otherwise.
+    window.agentMonitor.setPointerOverContent(false);
     const onMove = (event: MouseEvent) => {
+      latest.current++;
       // With a button held (dragging the scrollbar, say), the drag carries on wherever it goes.
       if (event.buttons === 0) check(event.target as Element, event.clientX);
     };
     document.addEventListener("mousemove", onMove);
     // The window grows and shrinks with its content after the Session Cards change.
     window.addEventListener("resize", checkStillPointer);
+    // Scrolling moves Session Cards and gaps under a pointer that isn't moving.
+    window.addEventListener("scroll", checkStillPointer);
     // A hidden overlay gets no mouse moves, so the pointer may be somewhere else by the time it's shown.
     const unsubscribeShown = window.agentMonitor.onShown(checkStillPointer);
     return () => {
       document.removeEventListener("mousemove", onMove);
       window.removeEventListener("resize", checkStillPointer);
+      window.removeEventListener("scroll", checkStillPointer);
       unsubscribeShown();
     };
   }, []);
@@ -642,7 +652,15 @@ function useKeyboardWhileTyping() {
       e.preventDefault();
       focusTaken.current = true;
       focusOwner = ref;
-      void window.agentMonitor.setKeyboardFocus(true).then(() => ref.current?.focus());
+      void window.agentMonitor.setKeyboardFocus(true).then((taken) => {
+        if (taken) {
+          ref.current?.focus();
+        } else {
+          // Hidden meanwhile: the next click into the field asks again.
+          focusTaken.current = false;
+          if (focusOwner === ref) focusOwner = null;
+        }
+      });
     },
     onBlur: release,
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
