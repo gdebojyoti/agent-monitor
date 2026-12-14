@@ -99,9 +99,8 @@ function usePassClicksThrough(cards: SessionCardSnapshot) {
     window.agentMonitor.getPointerPosition().then(
       (pointer) => {
         // The pointer has moved since (or been asked about again): that newer check stands.
-        if (!pointer || asked !== latest.current) return;
-        const inside = pointer.x >= 0 && pointer.y >= 0 && pointer.x < innerWidth && pointer.y < innerHeight;
-        if (inside) check(document.elementFromPoint(pointer.x, pointer.y), pointer.x);
+        if (asked !== latest.current) return;
+        if (pointer) check(document.elementFromPoint(pointer.x, pointer.y), pointer.x);
         else check(null, -1);
       },
       (error: unknown) => console.error("Agent Monitor: couldn't find the pointer", error),

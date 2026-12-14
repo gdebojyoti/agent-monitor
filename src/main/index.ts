@@ -277,11 +277,15 @@ async function start() {
     pointerOverContent = over;
     applyClickThrough();
   });
+  // Where the pointer is only while it's over the shown overlay, so the page learns nothing about
+  // the rest of the desktop.
   ipcMain.handle(IPC.pointerPosition, () => {
-    if (!overlay) return null;
+    if (!overlay || !shown) return null;
     const pointer = screen.getCursorScreenPoint();
     const content = overlay.getContentBounds();
-    return { x: pointer.x - content.x, y: pointer.y - content.y };
+    const x = pointer.x - content.x;
+    const y = pointer.y - content.y;
+    return x >= 0 && y >= 0 && x < content.width && y < content.height ? { x, y } : null;
   });
   ipcMain.on(IPC.contentHeight, (_event, height: unknown) => {
     if (typeof height !== "number" || !Number.isFinite(height)) return;

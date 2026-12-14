@@ -28,7 +28,10 @@ export const IPC = {
   pointerOverContent: "overlay:pointer-over-content",
   /** main → renderer: the user has shown the overlay again, so whatever is under the pointer may have changed. */
   overlayShown: "overlay:shown",
-  /** renderer → main (invoke): where the pointer is, in the page's coordinates, even if it isn't moving. */
+  /**
+   * renderer → main (invoke): where the pointer is, in the page's coordinates, even if it isn't
+   * moving; null when it isn't over the overlay or the overlay is hidden.
+   */
   pointerPosition: "overlay:pointer-position",
   /** renderer → main: the height of the overlay's content, so the window fits it. */
   contentHeight: "overlay:content-height",
@@ -58,7 +61,7 @@ export interface AgentMonitorApi {
   setPointerOverContent(over: boolean): void;
   /** Calls the listener whenever the user shows the overlay again. Returns an unsubscribe function. */
   onShown(listener: () => void): () => void;
-  /** Where the pointer is, relative to the page's top-left corner, wherever it is on screen. */
+  /** Where the pointer is, relative to the page's top-left corner, or null if it isn't over the shown overlay. */
   getPointerPosition(): Promise<{ x: number; y: number } | null>;
   setContentHeight(height: number): void;
 }
