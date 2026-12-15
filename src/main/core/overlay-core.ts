@@ -75,7 +75,10 @@ const FRESH_SESSION_SOURCES = new Set(["startup", "clear"]);
  */
 const REPLACED_SESSION_REASONS = new Set(["clear", "resume"]);
 
-/** A permission prompt or question the core is Holding, or that has fallen through to VS Code. */
+/**
+ * A permission prompt or question the core is Holding, that has fallen through to VS Code, or that was
+ * answered in the overlay and whose tool call hasn't finished yet.
+ */
 interface HoldRecord {
   hold: Hold;
   session: SessionRecord;
@@ -98,7 +101,7 @@ interface SessionRecord {
   eventState: SessionState;
   /** Permission prompts and questions waiting on the user, oldest first. */
   holds: HoldRecord[];
-  /** Holds answered in the overlay whose tool calls haven't finished yet, oldest first. */
+  /** Holds answered in the overlay whose tool calls haven't finished yet, in the order they were answered. */
   answeredHolds: HoldRecord[];
   /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
