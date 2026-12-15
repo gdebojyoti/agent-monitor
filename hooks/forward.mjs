@@ -11,6 +11,10 @@
 // the request or answers with nothing, it prints nothing. It always exits 0
 // and never writes to stderr.
 //
+// It doesn't check that the answer comes from Agent Monitor: whatever listens
+// on the port can answer a PermissionRequest. That's accepted and documented
+// in the README's Security section (#16).
+//
 // Settings, read from its own environment:
 //   AGENT_MONITOR_SECRET  the shared secret (required)
 //   AGENT_MONITOR_PORT    the overlay's port (default 47820, as in src/main/config.ts)
