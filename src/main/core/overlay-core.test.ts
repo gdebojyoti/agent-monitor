@@ -1038,6 +1038,50 @@ describe("overlay core", () => {
         expect(await first.response).toEqual({ status: 200, body: "" });
         expect(holds()).toEqual([second]);
       });
+
+      it.each(["allow", "always-allow"] as const)(
+        "keeps the other of two identical prompts when the call answered here with %s finishes",
+        async (answer) => {
+          await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+          await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+          const [first, second] = holds();
+
+          core.answerPermission(first!.id, answer);
+          await post(fixture("PostToolUse-PowerShell", session));
+          expect(holds()).toEqual([second]);
+          expect(card()?.state).toBe("needs-you");
+
+          // The next call to finish can only be the other one, answered in VS Code.
+          await post(fixture("PostToolUse-PowerShell", session));
+          expect(holds()).toEqual([]);
+          expect(card()?.state).toBe("working");
+        },
+      );
+
+      it.each([
+        ["the next prompt", "UserPromptSubmit"],
+        ["the Session ending", "SessionEnd-other"],
+      ])("forgets a call answered here that never finished on %s", async (_, next) => {
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        core.answerPermission(holds()[0]!.id, "allow");
+        await post(fixture(next, session));
+
+        // The same call again, this time answered in VS Code.
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await post(fixture("PostToolUse-PowerShell", session));
+
+        expect(holds()).toEqual([]);
+      });
+
+      it("expects no tool call to finish after a Deny", async () => {
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        await hold(fixture("PermissionRequest-PowerShell-suggestions", session));
+        core.answerPermission(holds()[0]!.id, "deny");
+
+        await post(fixture("PostToolUse-PowerShell", session));
+
+        expect(holds()).toEqual([]);
+      });
     });
 
     it("treats a Hold whose hook gave up waiting as fallen through", async () => {
@@ -1344,6 +1388,18 @@ describe("overlay core", () => {
       expect(await response).toEqual({ status: 200, body: "" });
       expect(holds()).toEqual([]);
       expect(card()?.state).toBe("working");
+    });
+
+    it("keeps the other of two identical questions when the one answered here finishes", async () => {
+      await hold(fixture("PermissionRequest-AskUserQuestion", session));
+      await hold(fixture("PermissionRequest-AskUserQuestion", session));
+      const [first, second] = holds();
+
+      core.answerQuestion(second!.id, [{ options: ["Green"], other: "" }]);
+      await post(fixture("PostToolUse-AskUserQuestion", session));
+
+      expect(holds()).toEqual([first]);
+      expect(card()?.state).toBe("needs-you");
     });
 
     it("recognises the question answered in VS Code by its questions alone, whatever else its PostToolUse adds", async () => {

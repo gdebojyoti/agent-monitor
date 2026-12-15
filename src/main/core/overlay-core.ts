@@ -98,6 +98,8 @@ interface SessionRecord {
   eventState: SessionState;
   /** Permission prompts and questions waiting on the user, oldest first. */
   holds: HoldRecord[];
+  /** Holds answered in the overlay whose tool calls haven't finished yet, oldest first. */
+  answeredHolds: HoldRecord[];
   /** True until the first prompt with text of its own, for Sessions seen from their start. */
   awaitingFirstPrompt: boolean;
   /** Subagents whose SubagentStart was seen and whose SubagentStop hasn't been, by id. */
@@ -218,6 +220,19 @@ function sameJson(a: unknown, b: unknown, depth = 0): boolean {
   return keys.every((key) => Object.hasOwn(bRecord, key) && sameJson(aRecord[key], bRecord[key], depth + 1));
 }
 
+/**
+ * Whether a finished tool call is the one a Hold was for. A PermissionRequest has no tool_use_id, so
+ * the call is recognised by who asked (the Session itself or one of its Subagents), the tool's name
+ * and its input: for a question, the questions it asked, as its PostToolUse adds the answers to its
+ * input.
+ */
+function isSameCall(record: HoldRecord, finished: HookPayload, subagentId: string | null): boolean {
+  if ((record.hold.subagent?.id ?? null) !== subagentId || record.toolName !== finished.tool_name) return false;
+  return record.toolName === QUESTION_TOOL
+    ? sameJson(askedQuestions(record.toolInput), askedQuestions(finished.tool_input))
+    : sameJson(record.toolInput, finished.tool_input);
+}
+
 /** The response that gives no decision, so Claude Code carries on as if the overlay weren't there. */
 const NO_DECISION = "";
 
@@ -294,6 +309,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
         cwd: "",
         eventState: STATE_WHEN_FIRST_SEEN_MIDWAY,
         holds: [],
+        answeredHolds: [],
         awaitingFirstPrompt:
           event === "SessionStart" && typeof payload.source === "string" && FRESH_SESSION_SOURCES.has(payload.source),
         runningSubagents: new Map(),
@@ -325,25 +341,25 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     const state = STATE_AFTER.get(event);
     if (state) session.eventState = state;
 
-    // A finished tool call ends its Hold: it was answered in VS Code, during the Hold or after it.
-    // A PermissionRequest has no tool_use_id, so the tool call is recognised by who asked (the
-    // Session itself or one of its Subagents), the tool's name and its input: for a question, the
-    // questions it asked, as its PostToolUse adds the answers to its input.
+    // A finished tool call that wasn't answered in the overlay ends its Hold: it was answered in
+    // VS Code, during the Hold or after it. Calls answered in the overlay are matched first, so one
+    // finishing doesn't end the Hold of an identical call that still waits.
     if (event === "PostToolUse" || event === "PostToolUseFailure") {
-      const answered = session.holds.find(
-        (h) =>
-          (h.hold.subagent?.id ?? null) === subagentId &&
-          h.toolName === payload.tool_name &&
-          (h.toolName === QUESTION_TOOL
-            ? sameJson(askedQuestions(h.toolInput), askedQuestions(payload.tool_input))
-            : sameJson(h.toolInput, payload.tool_input)),
-      );
-      if (answered) endHold(answered, NO_DECISION);
+      const isFinishedCall = (h: HoldRecord) => isSameCall(h, payload, subagentId);
+      const answeredHere = session.answeredHolds.find(isFinishedCall);
+      if (answeredHere) {
+        session.answeredHolds = session.answeredHolds.filter((h) => h !== answeredHere);
+      } else {
+        const answeredInVsCode = session.holds.find(isFinishedCall);
+        if (answeredInVsCode) endHold(answeredInVsCode, NO_DECISION);
+      }
     }
     // Deny in VS Code sends no event, so a prompt can only be known to be over once the Session
     // moves on.
     if (event === "UserPromptSubmit" || event === "SessionEnd") {
       for (const record of session.holds) endHold(record, NO_DECISION);
+      // A call answered in the overlay never finishes if the user interrupts it.
+      session.answeredHolds = [];
     }
     if (event === "SessionEnd" && typeof payload.reason === "string" && REPLACED_SESSION_REASONS.has(payload.reason)) {
       sessions.delete(sessionId);
@@ -464,6 +480,8 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     if (!record || !record.respond || record.hold.kind !== "permission") return false;
     if (answer === "always-allow" && record.suggestions.length === 0) return false;
     endHold(record, permissionDecision(answer, record.suggestions));
+    // A denied call never runs, so it never finishes.
+    if (answer !== "deny") record.session.answeredHolds.push(record);
     // Deny ends Claude's turn without a Stop, so nothing else would take the Session Card out of Working.
     record.session.eventState = answer === "deny" ? "idle" : "working";
     refreshSessionCard(record.session);
@@ -480,6 +498,7 @@ export function createOverlayCore({ secret, opener, debug }: OverlayCoreOptions)
     const updatedInput = { ...(record.toolInput as Record<string, unknown>), answers: answerMap };
     const decision = { behavior: "allow", updatedInput };
     endHold(record, JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } }));
+    record.session.answeredHolds.push(record);
     record.session.eventState = "working";
     refreshSessionCard(record.session);
     publish();
