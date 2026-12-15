@@ -214,7 +214,7 @@ What isn't:
 - **Programs running as you.** They can read your user environment variables, so they can learn the secret and send the overlay fake Sessions. They gain little: they could already edit `%USERPROFILE%\.claude\settings.json` to allow any tool.
 - **Another user account on the same PC, while the overlay isn't running.** On Windows, loopback ports aren't per user, so another account can listen on the overlay's port (47820 by default) while the overlay isn't using it. The hooks don't check who is listening. They send that program your prompts, your tool calls with their inputs and results, the tools waiting for permission with the rules Claude Code suggests, and the secret. The PermissionRequest hook prints the answer that comes back, so that program can answer `allow`, and Claude Code then runs the tool without asking you. It can answer your questions in the same way. With the secret, it can also send the overlay fake Sessions once the overlay is running again.
 
-If you share your PC with accounts you don't trust, keep the overlay running whenever you use Claude Code, or take the hooks out of your settings when you stop it.
+If you share your PC with accounts you don't trust, keep the overlay running whenever you use Claude Code. Before you stop it, take its hooks out of your settings and restart VS Code, as open Sessions may keep using the old hooks. If another program may have received the secret, choose a new one ([step 1](#1-choose-a-shared-secret)), then restart VS Code and the overlay.
 
 ## Development
 
